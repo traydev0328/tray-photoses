@@ -14,6 +14,7 @@ PowerPoint ─COM→ tray-caption-agent ──WebSocket──→ tray-caption-se
 | `tray-caption-agent/` | 강단 PC 에이전트 (PowerPoint COM 감시, 텍스트 추출, 전송, 트레이 아이콘) |
 | `tray-caption-server/` | 방송 PC 서버 (WS 중계, 상태/freeze, override API, `static/overlay.html`, `static/monitor.html`) |
 | `installer/` | PyInstaller 빌드 배치파일 + Inno Setup 스크립트 2개 + 아이콘 |
+| `docs/GUIDE.md` | 원리 · 구조 · 사용설명서 |
 | `tests/` | pytest 26개 + E2E 스크린샷 스크립트 (`docs/screenshots/` 에 결과 16+장) |
 
 ## 빠른 실행 (개발)
