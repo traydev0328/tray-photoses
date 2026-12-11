@@ -1,0 +1,8 @@
+{
+  "host": "0.0.0.0",
+  "port": 8765,
+  "heartbeat_timeout_sec": 5.0,
+  "auth_token": "",
+  "allow_remote_override": false,
+  "log_level": "INFO"
+}
