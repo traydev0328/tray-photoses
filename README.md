@@ -29,6 +29,13 @@ python main.py
 - 모니터: `http://localhost:8765/monitor`
 - PowerPoint 없이 시연: `python main.py --demo 찬양.pptx --interval 3 --no-tray` (`python tests/make_sample_pptx.py 샘플.pptx` 로 샘플 생성)
 
+## PC 1대로 테스트하기 (Tailscale 불필요)
+1. `TrayCaptionServer.exe` 실행 (트레이에 아이콘 생성)
+2. `TrayCaptionAgent.exe` 실행 (`config.json` 기본값이 `ws://127.0.0.1:8765/agent` 이므로 수정 불필요)
+3. PowerPoint 에서 찬양 PPT 를 **슬라이드쇼(F5)** 로 실행
+4. 브라우저에서 `http://localhost:8765/monitor` (진단) / `http://localhost:8765/overlay?bg=1` (자막 미리보기, `bg=1` 은 어두운 배경)
+5. OBS 에서는 브라우저 소스 URL `http://localhost:8765/overlay` 사용
+
 ## 설정
 **agent `config.json`**: `server_url`, `auth_token`, `font_size_ratio`(0.8), `poll_interval_sec`(0.2), `manual_overrides`(`{"12": "수동 가사"}` 또는 `{"찬양.pptx#12": "..."}`)
 **server `config.json`**: `port`(8765), `heartbeat_timeout_sec`(5), `auth_token`, `allow_remote_override`(기본 false: `/override/*` 는 방송 PC 본인만 호출 가능)
