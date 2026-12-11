@@ -1,0 +1,57 @@
+# TRAY CAPTION
+
+강단 PC 의 PowerPoint 찬양 가사를 **OCR 없이 COM API 로 100% 정확하게 추출**해서, 방송 PC 의 OBS 영상 하단에 자동으로 자막을 합성하는 시스템입니다.
+
+```
+[강단 PC]                       [Tailscale VPN]                [방송 PC]
+PowerPoint ─COM→ tray-caption-agent ──WebSocket──→ tray-caption-server ──→ /overlay (OBS 브라우저 소스)
+                                                                       └──→ /monitor (운영자 진단/수동 조작)
+```
+
+## 폴더 구조
+| 경로 | 설명 |
+| --- | --- |
+| `tray-caption-agent/` | 강단 PC 에이전트 (PowerPoint COM 감시, 텍스트 추출, 전송, 트레이 아이콘) |
+| `tray-caption-server/` | 방송 PC 서버 (WS 중계, 상태/freeze, override API, `static/overlay.html`, `static/monitor.html`) |
+| `installer/` | PyInstaller 빌드 배치파일 + Inno Setup 스크립트 2개 + 아이콘 |
+| `tests/` | pytest 26개 + E2E 스크린샷 스크립트 (`docs/screenshots/` 에 결과 16+장) |
+
+## 빠른 실행 (개발)
+```bash
+# 방송 PC
+cd tray-caption-server && pip install -r requirements.txt && python main.py          # Windows 는 트레이 아이콘, --no-tray 로 콘솔 실행
+# 강단 PC (Windows + PowerPoint 필요)
+cd tray-caption-agent && pip install -r requirements.txt
+#   config.json 의 server_url 을  ws://<방송PC Tailscale IP>:8765/agent  로 수정
+python main.py
+```
+- OBS: 브라우저 소스 URL `http://localhost:8765/overlay`, 1920×1080, **"장면이 보이지 않을 때 소스 새로고침" 끄기**
+- 모니터: `http://localhost:8765/monitor`
+- PowerPoint 없이 시연: `python main.py --demo 찬양.pptx --interval 3 --no-tray` (`python tests/make_sample_pptx.py 샘플.pptx` 로 샘플 생성)
+
+## 설정
+**agent `config.json`**: `server_url`, `auth_token`, `font_size_ratio`(0.8), `poll_interval_sec`(0.2), `manual_overrides`(`{"12": "수동 가사"}` 또는 `{"찬양.pptx#12": "..."}`)
+**server `config.json`**: `port`(8765), `heartbeat_timeout_sec`(5), `auth_token`, `allow_remote_override`(기본 false: `/override/*` 는 방송 PC 본인만 호출 가능)
+
+## 네트워크 (Tailscale)
+양쪽 PC 에 Tailscale 설치·같은 계정 로그인 → 방송 PC 에서 `tailscale ip -4` → agent 의 `server_url` 에 입력. 서버 설치 프로그램은 방화벽 규칙을 Tailscale 대역(100.64.0.0/10)과 로컬로만 허용합니다.
+
+## 빌드 / 설치 파일 (Windows)
+`installer\build_all.bat` (Python 3.11+, Inno Setup 6 필요) → `installer\Output\TrayCaptionAgent_Setup.exe`, `TrayCaptionServer_Setup.exe`
+
+## 동작 규칙 요약
+- 텍스트 상자 중 **최대 폰트 크기의 80% 이상**만 가사로 채택 (미리보기/로고/페이지번호 제외), 숨김 슬라이드는 prev/next 에서 건너뜀
+- 슬라이드 변경: COM 이벤트 + 0.2초 폴링 백업 / PowerPoint 없음·슬라이드쇼 아님 → 5초 재시도·추출 보류
+- 에이전트↔서버 끊김: 서버는 마지막 자막 **freeze**, 에이전트는 1→2→4→8→15초 백오프 재연결 후 현재 상태 재전송
+- 오버레이는 WS 가 끊겨도 화면을 지우지 않고 조용히 재연결
+- 수동 텍스트 교체는 다음 슬라이드가 넘어오면 자동 해제
+
+## 검증 현황 (정직한 표기)
+| 항목 | 상태 |
+| --- | --- |
+| 텍스트 추출 규칙 / 캐시 / 서버 / freeze / override / 재연결 / 토큰 | ✅ 자동 테스트 26개 통과 (Linux, python-pptx 로 슬라이드쇼 모사) |
+| 오버레이·모니터 화면, 수동 조작 3종, freeze 화면 | ✅ Chromium 으로 실제 렌더링·클릭 후 스크린샷 확인 |
+| 에이전트·서버 `main.py` 콘솔 실행 | ✅ 데모 모드로 슬라이드 4장 전송 확인 |
+| **실제 PowerPoint COM 연동 (`ComBackend`)** | ⚠️ **미검증** — Linux 에서는 PowerPoint 가 없어 실행 불가. pywin32 문서 기준으로 작성했으므로 **Windows 실기 리허설 필수** |
+| 트레이 아이콘 동작, PyInstaller exe, Inno Setup 설치 파일 | ⚠️ **미검증** (Windows 전용). 아이콘 그림만 확인 |
+| 지연시간 수치 | 로컬 루프백 기준 1~2ms 측정. 실제 Tailscale 구간 수치는 현장 측정 필요 |

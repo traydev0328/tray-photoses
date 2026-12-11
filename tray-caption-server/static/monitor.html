@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>TRAY CAPTION Monitor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0e1013; --card:#171a1f; --line:#262b33; --fg:#e8ebef; --dim:#8b94a1;
+          --ok:#2ecc71; --bad:#ff4d4f; --warn:#f5a623; --accent:#6ea8ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font-family:"Pretendard","Noto Sans KR","Malgun Gothic","NanumGothic",sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:18px 28px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; letter-spacing:.14em; margin:0; font-weight:700; }
+  header h1 span { color:var(--accent); }
+  .grow { flex:1; }
+  .pill { display:flex; align-items:center; gap:8px; padding:6px 12px; border:1px solid var(--line);
+          border-radius:999px; font-size:13px; color:var(--dim); background:var(--card); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--bad); box-shadow:0 0 10px currentColor; color:var(--bad); }
+  .dot.ok { background:var(--ok); color:var(--ok); }
+  .dot.warn { background:var(--warn); color:var(--warn); }
+  main { display:grid; grid-template-columns: 1.6fr 1fr; gap:18px; padding:22px 28px; max-width:1400px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+  .card h2 { margin:0 0 12px; font-size:12px; font-weight:600; letter-spacing:.12em; color:var(--dim); text-transform:uppercase; }
+  .live { grid-column:1; }
+  .lyrics { font-size:34px; font-weight:800; line-height:1.4; white-space:pre-line; min-height:96px; }
+  .lyrics.empty { color:#4a515c; font-weight:600; }
+  .badges { margin-top:12px; display:flex; gap:8px; flex-wrap:wrap; }
+  .badge { font-size:12px; padding:3px 9px; border-radius:6px; border:1px solid var(--line); color:var(--dim); }
+  .badge.on { color:#fff; background:#7a2b2e; border-color:#a33; }
+  .badge.ov { color:#111; background:var(--warn); border-color:var(--warn); }
+  .small-lyrics { font-size:20px; color:#aab3bf; white-space:pre-line; min-height:56px; line-height:1.4; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:14px 10px; }
+  .stat .k { font-size:11px; color:var(--dim); letter-spacing:.08em; }
+  .stat .v { font-size:22px; font-weight:700; margin-top:3px; font-variant-numeric:tabular-nums; }
+  .stat .v.sm { font-size:15px; }
+  .ctrl { grid-column:1 / span 2; }
+  .ctrl .row { display:flex; gap:12px; flex-wrap:wrap; align-items:stretch; }
+  button { cursor:pointer; border:1px solid var(--line); background:#20252c; color:var(--fg);
+           padding:11px 18px; border-radius:10px; font-size:14px; font-weight:600; font-family:inherit; transition:.15s; }
+  button:hover { background:#2a3039; border-color:#3a424d; }
+  button.danger.active { background:#7a2b2e; border-color:#a33; }
+  button.primary { background:var(--accent); color:#0b1220; border-color:var(--accent); }
+  textarea { flex:1; min-width:280px; min-height:64px; resize:vertical; padding:10px 12px; border-radius:10px;
+             background:#0f1216; color:var(--fg); border:1px solid var(--line); font-size:15px; font-family:inherit; }
+  .hint { font-size:12px; color:var(--dim); margin-top:10px; }
+  #toast { position:fixed; right:24px; bottom:24px; background:#222831; border:1px solid var(--line);
+           padding:10px 16px; border-radius:10px; font-size:13px; opacity:0; transition:.25s; pointer-events:none; }
+  #toast.on { opacity:1; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } .ctrl { grid-column:1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>TRAY <span>CAPTION</span> · MONITOR</h1>
+  <div class="grow"></div>
+  <div class="pill"><span class="dot" id="dotSrv"></span><span id="txtSrv">서버</span></div>
+  <div class="pill"><span class="dot" id="dotAgent"></span><span id="txtAgent">강단 에이전트</span></div>
+</header>
+<main>
+  <section class="card live">
+    <h2>지금 방송에 나가는 자막</h2>
+    <div class="lyrics empty" id="cur">(자막 없음)</div>
+    <div class="badges">
+      <span class="badge" id="bIdx">슬라이드 -</span>
+      <span class="badge on" id="bHidden" style="display:none">강제 숨김 중</span>
+      <span class="badge ov" id="bOv" style="display:none">수동 텍스트 사용 중</span>
+      <span class="badge ov" id="bFreeze" style="display:none">FREEZE · 마지막 값 유지</span>
+    </div>
+    <h2 style="margin-top:22px">다음(예상) 가사</h2>
+    <div class="small-lyrics" id="next">-</div>
+    <h2 style="margin-top:14px">이전 가사</h2>
+    <div class="small-lyrics" id="prev">-</div>
+  </section>
+
+  <section class="card">
+    <h2>데이터 패킷 상태</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">마지막 수신</div><div class="v sm" id="sLast">-</div></div>
+      <div class="stat"><div class="k">지연시간</div><div class="v" id="sLat">-</div></div>
+      <div class="stat"><div class="k">누적 수신 패킷</div><div class="v" id="sTotal">0</div></div>
+      <div class="stat"><div class="k">초당 수신율 (5s)</div><div class="v" id="sRate">0</div></div>
+    </div>
+    <div class="hint">지연시간은 두 PC의 시계 차이가 있으면 부정확할 수 있습니다(Windows 시간 동기화 권장).</div>
+  </section>
+
+  <section class="card ctrl">
+    <h2>수동 조작</h2>
+    <div class="row">
+      <button class="danger" id="btnHide">자막 강제 숨기기</button>
+      <button id="btnReconnect">강제 재연결</button>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <textarea id="txt" placeholder="방송에 내보낼 텍스트를 직접 입력 (여러 줄 가능). 비워서 전송하면 수동 교체가 해제됩니다."></textarea>
+      <button class="primary" id="btnSend">텍스트 교체 전송</button>
+    </div>
+    <div class="hint">수동 교체한 텍스트는 다음 슬라이드가 넘어오면 자동으로 해제되고 PPT 내용으로 돌아갑니다.</div>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let hiddenNow = false;
+
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 1800); }
+  function fmtTime(iso) { if (!iso) return "-"; const d = new Date(iso); return d.toLocaleTimeString("ko-KR", {hour12:false}) + "." + String(d.getMilliseconds()).padStart(3,"0"); }
+
+  function render(s) {
+    const cur = $("cur");
+    cur.textContent = s.current || "(자막 없음)";
+    cur.classList.toggle("empty", !s.current);
+    $("next").textContent = s.next || "-";
+    $("prev").textContent = s.prev || "-";
+    $("bIdx").textContent = "슬라이드 " + (s.slide_index ?? "-");
+    $("bHidden").style.display = s.hidden ? "" : "none";
+    $("bOv").style.display = s.overridden ? "" : "none";
+    $("bFreeze").style.display = (!s.connected && s.current) ? "" : "none";
+    $("dotAgent").className = "dot" + (s.connected ? " ok" : "");
+    $("txtAgent").textContent = s.connected ? "강단 에이전트 연결됨" : "강단 에이전트 끊김";
+    $("sLast").textContent = fmtTime(s.last_received);
+    $("sLat").textContent = s.latency_ms == null ? "-" : s.latency_ms.toFixed(0) + " ms";
+    $("sTotal").textContent = s.packets_total;
+    $("sRate").textContent = s.rate_per_sec + " /s";
+    hiddenNow = !!s.hidden;
+    $("btnHide").textContent = hiddenNow ? "자막 다시 보이기" : "자막 강제 숨기기";
+    $("btnHide").classList.toggle("active", hiddenNow);
+  }
+
+  async function post(url, body) {
+    try {
+      const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body || {})});
+      if (!r.ok) throw new Error(r.status + " " + await r.text());
+      return await r.json();
+    } catch (e) { toast("실패: " + e.message); return null; }
+  }
+
+  $("btnHide").onclick = async () => { const r = await post("/override/hide", {hidden: !hiddenNow}); if (r) toast(r.hidden ? "자막 숨김" : "자막 표시"); };
+  $("btnSend").onclick = async () => { const r = await post("/override/text", {text: $("txt").value}); if (r) toast(r.overridden ? "텍스트 교체됨" : "수동 교체 해제됨"); };
+  $("btnReconnect").onclick = async () => { const r = await post("/override/reconnect"); if (r) toast("재연결 요청 (에이전트 " + r.agents_notified + "개)"); };
+
+  let ws, retry = 0;
+  function connect() {
+    ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/client`);
+    ws.onopen = () => { retry = 0; $("dotSrv").className = "dot ok"; $("txtSrv").textContent = "서버 연결됨"; };
+    ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "state") render(m); else if (m.type === "reload_ws") ws.close(); };
+    ws.onclose = () => { $("dotSrv").className = "dot"; $("txtSrv").textContent = "서버 끊김"; setTimeout(connect, Math.min(1000 * (++retry), 3000)); };
+    ws.onerror = () => { try { ws.close(); } catch (_) {} };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>
