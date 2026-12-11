@@ -1,0 +1,82 @@
+<section class="part"><div class="pn">PART IV</div><h1>사용과 운영</h1><p>설치부터 예배 당일 운영, 문제 해결까지</p></section>
+
+<section>
+<h2 class="ch">12. 설치</h2>
+<h3>12-1. 준비물 체크리스트</h3>
+<table>
+<tr><th>준비물</th><th>어디에</th><th>비고</th></tr>
+<tr><td>Windows 10/11 PC</td><td>강단 PC, 방송 PC (1대로 합쳐도 됨)</td><td>COM 기능은 Windows 전용</td></tr>
+<tr><td>Microsoft PowerPoint</td><td><b>강단 PC</b></td><td>설치만으로는 부족하고, 슬라이드쇼를 실행하는 PC여야 함</td></tr>
+<tr><td>OBS Studio</td><td>방송 PC</td><td>브라우저 소스 기능 포함 버전</td></tr>
+<tr><td>Tailscale</td><td>양쪽 PC (2대 구성일 때)</td><td>개인 사용 무료, 같은 계정으로 로그인</td></tr>
+<tr><td>인터넷</td><td>양쪽 PC</td><td>Tailscale 연결용. 두 PC가 같은 LAN이면 Tailscale 없이 사설 IP로도 가능(미검증)</td></tr>
+</table>
+<h3>12-2. 설치 파일 받기</h3>
+<ol>
+<li>GitHub 저장소 <code>traydev0328/tray-photoses</code>의 <b>Actions</b> 탭에서 성공한 <code>build-windows</code> 실행을 엽니다.</li>
+<li>맨 아래 <b>Artifacts</b>의 <code>TrayCaption-Windows</code>를 내려받아 압축을 풉니다.</li>
+<li>안에 들어 있는 파일:</li>
+</ol>
+<table>
+<tr><th>파일</th><th>용도</th></tr>
+<tr><td><code>TrayCaptionAgent_Setup.exe</code></td><td>강단 PC용 설치 프로그램</td></tr>
+<tr><td><code>TrayCaptionServer_Setup.exe</code></td><td>방송 PC용 설치 프로그램</td></tr>
+<tr><td><code>TrayCaptionAgent.exe</code>, <code>TrayCaptionServer.exe</code></td><td>설치 없이 바로 실행하는 단독 파일 (테스트용)</td></tr>
+<tr><td><code>config.json</code> (2개)</td><td>기본 설정 파일 견본</td></tr>
+</table>
+<div class="callout">릴리스(Releases) 페이지로 자동 배포하는 워크플로는 별도 PR로 제안되어 있습니다(23장). 그 PR이 머지되기 전에는 위 방법으로 받으세요.</div>
+<h3>12-3. SmartScreen 경고</h3>
+<p>코드 서명 인증서가 없는 exe이므로 처음 실행할 때 "Windows의 PC 보호" 파란 창이 뜰 수 있습니다. 이는 파일에 문제가 있다는 뜻이 아니라 <b>서명이 없다</b>는 뜻입니다. <b>추가 정보 → 실행</b>을 누르세요. 출처를 확인할 수 있는 방법(직접 소스를 빌드)을 원하면 23장의 빌드 절차를 따르면 됩니다.</p>
+<h3>12-4. 설치 프로그램이 하는 일</h3>
+<table>
+<tr><th>항목</th><th>에이전트 설치</th><th>서버 설치</th></tr>
+<tr><td>설치 위치</td><td><code>C:\Program Files\TRAY CAPTION Agent</code></td><td><code>C:\Program Files\TRAY CAPTION Server</code></td></tr>
+<tr><td>필요 권한</td><td>관리자</td><td>관리자</td></tr>
+<tr><td>설치되는 것</td><td>exe, config.json, logs 폴더(일반 사용자 쓰기 허용)</td><td>exe, config.json, static 폴더(참고용 사본), logs 폴더</td></tr>
+<tr><td>시작 메뉴</td><td>프로그램, 설정 파일 열기, 제거</td><td>프로그램, 모니터 열기, 설정 파일 열기, 제거</td></tr>
+<tr><td>자동 실행</td><td>Windows 로그인 시 자동 시작 (<code>HKCU\...\Run</code>)</td><td>같음</td></tr>
+<tr><td>방화벽</td><td>-</td><td>8765/TCP를 Tailscale 대역·로컬에서만 허용하는 규칙 추가 (제거 시 삭제)</td></tr>
+<tr><td>설치 마지막</td><td>Tailscale 미설치 시 다운로드 페이지 안내 + 설치 후 할 일 안내</td><td>Tailscale 안내 + OBS 설정 안내</td></tr>
+<tr><td>업데이트(재설치)</td><td colspan="2"><code>config.json</code>은 이미 있으면 <b>덮어쓰지 않음</b> (사용자가 수정한 설정 보존), 제거 시에도 설정 파일은 지우지 않음</td></tr>
+</table>
+<div class="warn"><b>주의</b>: 설치 위치가 <code>Program Files</code>이므로 <code>config.json</code>을 수정해 저장할 때 <b>관리자 권한</b>이 필요할 수 있습니다. 메모장 저장이 거부되면 메모장을 "관리자 권한으로 실행"해서 열거나, 설치 시 설치 폴더를 사용자 폴더로 바꾸세요. 이 동작은 일반적인 Windows 권한 규칙에 근거한 안내이며 설치 프로그램 실행 환경에서 직접 확인한 것은 아닙니다.</div>
+<h3>12-5. 구성별 설치 절차</h3>
+<h4>(A) PC 1대로 시험하기: 가장 간단</h4>
+<ol>
+<li>설치 없이 <code>TrayCaptionServer.exe</code>를 더블클릭 (트레이에 아이콘 생성)</li>
+<li><code>TrayCaptionAgent.exe</code>를 더블클릭 (설정 변경 불필요: 기본 주소가 <code>ws://127.0.0.1:8765/agent</code>)</li>
+<li>PowerPoint에서 찬양 PPT를 <b>F5</b>로 슬라이드쇼 시작</li>
+<li>브라우저에서 <code>http://localhost:8765/monitor</code> 열기 → 에이전트 점이 초록, 자막이 보이면 성공</li>
+</ol>
+<h4>(B) PC 2대(실전 구성)</h4>
+<ol>
+<li><b>양쪽 PC</b>에 Tailscale 설치 후 같은 계정으로 로그인</li>
+<li><b>방송 PC</b>: <code>TrayCaptionServer_Setup.exe</code> 설치 → 트레이에 아이콘 확인</li>
+<li><b>방송 PC</b>: 명령 프롬프트에서 <code>tailscale ip -4</code> 실행 → <code>100.x.x.x</code> 주소 메모</li>
+<li><b>강단 PC</b>: <code>TrayCaptionAgent_Setup.exe</code> 설치</li>
+<li><b>강단 PC</b>: 설치 폴더의 <code>config.json</code>을 열어 <code>server_url</code>을 <code>ws://100.x.x.x:8765/agent</code>로 수정 후 저장</li>
+<li><b>강단 PC</b>: 트레이 아이콘 우클릭 → <b>서버 재연결</b> (또는 프로그램 재시작)</li>
+<li><b>방송 PC</b>: 모니터(<code>http://localhost:8765/monitor</code>)에서 에이전트 점이 초록인지 확인</li>
+</ol>
+<div class="fig">
+<svg viewBox="0 0 900 190" xmlns="http://www.w3.org/2000/svg">
+ <g font-size="12" text-anchor="middle">
+ <rect x="10" y="20" width="160" height="60" rx="8" fill="#eef3fa" stroke="#9db4d3"/><text x="90" y="45" font-weight="700">① Tailscale</text><text x="90" y="64">양쪽 설치·로그인</text>
+ <rect x="190" y="20" width="160" height="60" rx="8" fill="#f3eefa" stroke="#b7a1d6"/><text x="270" y="45" font-weight="700">② 서버 설치</text><text x="270" y="64">방송 PC</text>
+ <rect x="370" y="20" width="160" height="60" rx="8" fill="#fff6dd" stroke="#d3a63b"/><text x="450" y="45" font-weight="700">③ IP 확인</text><text x="450" y="64">tailscale ip -4</text>
+ <rect x="550" y="20" width="160" height="60" rx="8" fill="#dff0e0" stroke="#5a8"/><text x="630" y="45" font-weight="700">④ 에이전트 설치</text><text x="630" y="64">강단 PC</text>
+ <rect x="730" y="20" width="160" height="60" rx="8" fill="#dff0e0" stroke="#5a8"/><text x="810" y="45" font-weight="700">⑤ server_url 수정</text><text x="810" y="64">config.json</text>
+ <rect x="190" y="110" width="520" height="60" rx="8" fill="#effaf1" stroke="#2da44e"/><text x="450" y="135" font-weight="700">⑥ 모니터에서 "강단 에이전트 연결됨" 확인</text><text x="450" y="155">http://localhost:8765/monitor</text></g>
+ <g stroke="#456" stroke-width="2"><line x1="170" y1="50" x2="190" y2="50"/><line x1="350" y1="50" x2="370" y2="50"/><line x1="530" y1="50" x2="550" y2="50"/><line x1="710" y1="50" x2="730" y2="50"/><line x1="810" y1="80" x2="810" y2="140"/><line x1="810" y1="140" x2="712" y2="140"/></g>
+</svg>
+{{cap PC 2대 구성의 설치 순서}}</div>
+<h3>12-6. 설치가 잘 됐는지 확인하는 방법</h3>
+<table>
+<tr><th>확인</th><th>기대 결과</th></tr>
+<tr><td>방송 PC: 브라우저로 <code>http://localhost:8765/overlay?bg=1</code></td><td>어두운 배경의 빈 화면 (자막은 아직 없음)</td></tr>
+<tr><td>방송 PC: <code>http://localhost:8765/monitor</code></td><td>상단 "서버 연결됨"이 초록</td></tr>
+<tr><td>(2대 구성) 강단 PC: 트레이 아이콘</td><td>회색 → 서버에 붙으면 초록</td></tr>
+<tr><td>강단 PC: PPT 슬라이드쇼(F5)</td><td>모니터의 "지금 방송에 나가는 자막"에 가사 표시</td></tr>
+</table>
+{{fig 01_monitor_waiting.png|슬라이드쇼를 시작하기 전의 모니터: 에이전트는 연결됐지만 아직 자막이 없는 정상 대기 상태}}
+</section>

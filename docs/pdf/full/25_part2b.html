@@ -1,0 +1,45 @@
+<section>
+<h3>5-3. 서버가 가진 상태</h3>
+<p>서버는 아주 단순한 상태 하나를 가집니다. 이 상태 전체가 "state" 메시지로 모든 브라우저에 전달됩니다. 아래가 상태 클래스의 핵심 부분입니다.</p>
+{{src tray-caption-server/state.py CaptionState.apply_slide_update}}
+{{src tray-caption-server/state.py CaptionState.check_timeout}}
+{{src tray-caption-server/state.py CaptionState.snapshot}}
+<table>
+<tr><th>필드</th><th>의미</th><th>바뀌는 때</th></tr>
+<tr><td><code>current / prev / next</code></td><td>자막 본문 / 이전 / 다음 가사</td><td>에이전트의 <code>slide_update</code> 수신</td></tr>
+<tr><td><code>slide_index</code></td><td>현재 슬라이드 번호</td><td>같음</td></tr>
+<tr><td><code>connected</code></td><td>에이전트 연결 여부</td><td>에이전트 접속/해제, 하트비트 5초 타임아웃</td></tr>
+<tr><td><code>hidden</code></td><td>강제 숨김 여부</td><td>수동 조작 <code>/override/hide</code></td></tr>
+<tr><td><code>override_text</code></td><td>수동 교체 텍스트 (없으면 null)</td><td><code>/override/text</code> 설정, 새 슬라이드 수신 시 자동 해제</td></tr>
+<tr><td><code>packets_total</code></td><td>누적 수신 패킷 수</td><td><code>slide_update</code> 수신마다 +1</td></tr>
+<tr><td><code>rate_per_sec</code></td><td>최근 5초 평균 초당 수신율</td><td>매번 계산</td></tr>
+<tr><td><code>latency_ms</code></td><td>보낸 시각과 받은 시각의 차이</td><td>수신마다. 시계 차이로 음수면 0으로 보정</td></tr>
+<tr><td><code>last_received</code></td><td>마지막 수신 시각</td><td>수신마다</td></tr>
+</table>
+<div class="callout"><b>하트비트와 슬라이드 업데이트는 다릅니다.</b> 하트비트(1초마다)는 "연결이 살아 있다"는 신호라서 <code>connected</code>만 유지하고 <code>packets_total</code>에는 세지 않습니다. 모니터의 "누적 수신 패킷"은 <b>실제 슬라이드 업데이트 수</b>만 셉니다.</div>
+
+<h3>5-4. 화면에는 언제 자막이 보이는가</h3>
+<p>오버레이의 표시 규칙은 단 두 줄로 요약됩니다. 아래 표의 모든 경우가 자동 테스트와 화면 확인으로 점검됐습니다.</p>
+<table>
+<tr><th>서버 상태</th><th>방송 화면</th></tr>
+<tr><td>글자 있음 + 숨김 아님</td><td>바와 글자 표시</td></tr>
+<tr><td>글자 있음 + <b>hidden=true</b></td><td>바와 글자 모두 투명 (0.35초 페이드아웃). 글자는 서버에 보관되어 다시 보이게 하면 즉시 복귀</td></tr>
+<tr><td>글자가 비어 있음 (빈 슬라이드, 간주 등)</td><td>바까지 투명. 빈 자막 바가 화면에 남지 않음</td></tr>
+<tr><td><code>connected=false</code></td><td>화면에 아무 변화 없음 (freeze). 글자와 바가 그대로</td></tr>
+<tr><td>서버와 WebSocket 끊김</td><td>화면에 아무 변화 없음. 조용히 재연결</td></tr>
+</table>
+{{fig2 09_overlay_hidden.png|강제 숨김 상태: 방송 화면에 자막이 없음|10_monitor_hidden.png|같은 순간의 모니터: 숨김 + 수동 텍스트 배지가 표시됨}}
+
+<h3>5-5. 상황별 오류 대응 총정리</h3>
+<table>
+<tr><th>상황</th><th>누가 감지</th><th>시스템의 대응</th><th>사람이 할 일</th></tr>
+<tr><td>PowerPoint가 꺼져 있음</td><td>에이전트</td><td>5초마다 재탐색, 트레이 회색</td><td>PowerPoint 실행</td></tr>
+<tr><td>슬라이드쇼가 아님 (편집 모드)</td><td>에이전트</td><td>추출 보류, 시작되면 자동 재개</td><td>F5로 슬라이드쇼 시작</td></tr>
+<tr><td>PowerPoint가 도중에 종료/응답 없음</td><td>에이전트</td><td>예외 로그 후 연결 정리, 5초 후 재탐색</td><td>PowerPoint 재실행</td></tr>
+<tr><td>에이전트↔서버 연결 끊김</td><td>양쪽</td><td>서버는 freeze, 에이전트는 지수 백오프 재연결 + 상태 재전송</td><td>대개 없음. 장시간이면 네트워크 확인</td></tr>
+<tr><td>서버 프로세스가 죽음</td><td>에이전트/브라우저</td><td>오버레이는 화면 유지, 에이전트는 재연결 반복</td><td>서버 재시작 (자동 재시작 설정 권장)</td></tr>
+<tr><td>Tailscale 불안정</td><td>운영자(모니터)</td><td>모니터에 끊김/지연시간 증가로 표시</td><td>Tailscale 상태 점검</td></tr>
+<tr><td>추출 규칙이 PPT와 안 맞음</td><td>운영자(모니터)</td><td>-</td><td><code>manual_overrides</code> 또는 모니터에서 수동 텍스트 교체</td></tr>
+<tr><td>가사 외 글자가 같이 나옴</td><td>운영자</td><td>-</td><td><code>font_size_ratio</code> 올리기, PPT에서 작은 글씨 확인 (17장)</td></tr>
+</table>
+</section>

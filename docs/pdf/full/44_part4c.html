@@ -1,0 +1,163 @@
+<section>
+<h2 class="ch">17. 자막이 잘 인식되는 PPT 만드는 법</h2>
+<p>자막은 PPT가 만들어진 방식에 따라 결과가 달라집니다. 이 장은 <b>찬양 PPT를 만드는 분</b>이 알아야 할 규칙과 요령입니다. 모든 규칙은 앞서 설명한 추출 방식(7장)과 코드 동작에 근거합니다.</p>
+<h3>17-1. 기본 원칙 세 가지</h3>
+<div class="ok">
+<b>① 가사는 한 슬라이드에 큰 글씨로, 같은 크기로.</b><br>
+<b>② 가사가 아닌 글자(미리보기·로고·쪽번호)는 가사의 80% 이하 크기로.</b><br>
+<b>③ 공통으로 들어가는 로고·워터마크는 슬라이드 마스터에.</b>
+</div>
+<h3>17-2. 읽히는 것과 안 읽히는 것</h3>
+<table>
+<tr><th>PPT의 요소</th><th>읽힘?</th><th>설명</th></tr>
+<tr><td>일반 텍스트 상자, 도형 안의 글자</td><td>✔ 읽음</td><td>가장 기본적인 경우</td></tr>
+<tr><td>제목/본문 개체 틀(placeholder)의 글자</td><td>✔ 읽음</td><td>텍스트 프레임이 있는 도형이면 같은 방식으로 읽음</td></tr>
+<tr><td>그룹으로 묶인 도형 안의 글자</td><td>✔ 읽음</td><td>그룹 안쪽까지 재귀적으로 탐색</td></tr>
+<tr><td>보이지 않게 설정한 도형(<code>Visible</code> 꺼짐)</td><td>✘ 건너뜀</td><td>숨겨 둔 글자가 방송에 나가지 않게</td></tr>
+<tr><td>숨김 처리한 슬라이드</td><td>△ 이전/다음 미리보기에서 건너뜀</td><td>슬라이드쇼에서 실제로 보이지 않으므로</td></tr>
+<tr><td>슬라이드 마스터/레이아웃에 있는 글자·로고</td><td>✘ 읽지 않음</td><td>슬라이드 자체의 도형만 읽으므로 마스터에 두면 자동으로 제외됨 (장점)</td></tr>
+<tr><td>표(Table) 안의 글자</td><td>✘ 현재 미지원</td><td>표는 텍스트 프레임이 아니라서 읽지 않음. 가사를 표에 넣지 마세요</td></tr>
+<tr><td>SmartArt, 차트, 이미지 속 글자</td><td>✘ 읽지 않음</td><td>이미지로 된 글자(캡처한 가사)는 COM으로 읽을 수 없음. OCR을 쓰지 않는 설계의 한계</td></tr>
+<tr><td>애니메이션(단계별 등장)</td><td>△ 단계와 무관하게 전부 읽음</td><td>한 슬라이드 안에서 줄이 하나씩 나타나도 자막에는 처음부터 전부 나옴</td></tr>
+<tr><td>빈 슬라이드(글자 없음)</td><td>— 자막이 사라짐</td><td>간주나 말씀 순서에서 자막을 자연스럽게 끄는 용도로 활용 가능</td></tr>
+</table>
+<h3>17-3. 잘 만든 예와 문제가 되는 예</h3>
+<p>아래 두 장은 서로 다른 슬라이드에서 같은 규칙으로 판정된 결과입니다. 가사만 초록 실선으로 채택되고, 작은 미리보기·로고·쪽번호는 빨간 점선으로 제외됩니다. 이렇게 만들면 따로 설정이 필요 없습니다.</p>
+{{fig2 40_ppt_slide3_judged.png|좋은 예 ①: 가사 54pt 한 상자, 나머지는 작은 글씨|40_ppt_slide5_judged.png|좋은 예 ②: 마지막 슬라이드(다음 미리보기 없음)}}
+<table>
+<tr><th>문제 상황</th><th>증상</th><th>고치는 법</th></tr>
+<tr><td>미리보기 글씨가 가사와 비슷한 크기</td><td>"다음: ~" 같은 글자가 자막에 같이 나옴</td><td>미리보기를 가사 크기의 80% 미만으로 줄이기. 또는 <code>font_size_ratio</code>를 올리기(0.9)</td></tr>
+<tr><td>가사 줄마다 크기가 다름 (예: 1절 54pt, 후렴 40pt)</td><td>작은 쪽이 빠질 수 있음 (40 &lt; 43.2)</td><td>같은 슬라이드의 가사는 같은 크기로. 또는 <code>font_size_ratio</code> 낮추기(0.7)</td></tr>
+<tr><td>큰 제목(예: "1절" 80pt)과 가사(54pt)가 같은 슬라이드</td><td>제목만 나오고 가사가 빠짐 (54 &lt; 64)</td><td>제목을 마스터로 옮기거나 가사와 비슷한 크기로. 또는 해당 슬라이드를 <code>manual_overrides</code>로 지정</td></tr>
+<tr><td>가사를 이미지로 붙여 넣음</td><td>자막이 비어 나옴</td><td>텍스트 상자로 입력. 불가능하면 <code>manual_overrides</code></td></tr>
+<tr><td>가사를 표 안에 입력</td><td>자막이 비어 나옴</td><td>텍스트 상자로 변경</td></tr>
+<tr><td>줄바꿈이 너무 많거나 5줄 이상</td><td>글자가 작아짐(2.2vw)</td><td>한 슬라이드에 2~3줄 권장 (가독성도 향상)</td></tr>
+<tr><td>로고를 모든 슬라이드에 복사해 넣음</td><td>로고 글자가 가사와 비슷한 크기면 같이 나옴</td><td>슬라이드 마스터로 옮기기 (자동 제외)</td></tr>
+</table>
+<div class="callout"><b>글자 "자동 맞춤"(텍스트 상자에 맞게 글자 크기 자동 조정)에 주의하세요.</b> 자동 맞춤으로 실제 화면에서는 글자가 줄어들어도, 에이전트가 읽는 값은 <b>지정한 폰트 크기</b>일 수 있습니다(이 부분은 PowerPoint 동작에 대한 일반적 설명이며 이 프로젝트에서 직접 확인하지는 못했습니다). 판정이 이상하면 자동 맞춤을 끄고 크기를 직접 정하는 편이 안전합니다.</div>
+<h3>17-4. 점검 방법</h3>
+<ol>
+<li>PPT를 슬라이드쇼로 실행하고 모니터 화면의 "지금 방송에 나가는 자막"을 확인합니다.</li>
+<li>슬라이드를 처음부터 끝까지 넘기며 <b>모든 장</b>을 확인합니다 (특히 간주, 후렴, 마지막 장).</li>
+<li>엉뚱한 글자가 섞이면 17-3의 표에서 원인을 찾습니다.</li>
+<li>데모로 미리 확인하고 싶으면(개발자) <code>python main.py --demo 찬양.pptx --interval 3 --no-tray</code>와 서버 모니터를 함께 사용합니다.</li>
+</ol>
+<h3>17-5. 권장 PPT 템플릿 규격 (제안)</h3>
+<table>
+<tr><th>요소</th><th>권장</th></tr>
+<tr><td>가사 텍스트 상자</td><td>슬라이드당 1개, 2~3줄, 48~60pt, 굵게</td></tr>
+<tr><td>다음 가사 미리보기(필요 시)</td><td>가사의 60% 이하 (예: 54pt → 32pt 이하)</td></tr>
+<tr><td>로고, 쪽번호</td><td>슬라이드 마스터에 배치</td></tr>
+<tr><td>간주·설교 전환 슬라이드</td><td>글자 없는 빈 슬라이드 → 자막이 자동으로 꺼짐</td></tr>
+<tr><td>숨김 슬라이드</td><td>미리보기에서 건너뛰어짐 (사용 가능)</td></tr>
+</table>
+</section>
+
+<section>
+<h2 class="ch">18. 문제 해결과 로그 읽는 법</h2>
+<h3>18-1. 진단의 기본 순서</h3>
+<p>자막이 안 나올 때는 <b>가장 방송에 가까운 곳(끝)부터 거꾸로</b> 확인하면 원인을 빨리 좁힐 수 있습니다. 데이터는 PowerPoint → 에이전트 → 서버 → 오버레이 순으로 흐르므로, 오버레이에서 시작해 거꾸로 올라갑니다.</p>
+<table>
+<tr><th>순서</th><th>확인</th><th>방법</th><th>아니라면</th></tr>
+<tr><td>1</td><td>오버레이 페이지가 뜨는가</td><td>브라우저로 <code>http://localhost:8765/overlay?bg=1</code></td><td>서버 프로그램 실행 여부, 포트 충돌</td></tr>
+<tr><td>2</td><td>모니터가 자막을 보여주는가</td><td><code>http://localhost:8765/monitor</code></td><td>모니터는 되는데 OBS만 안 되면 OBS 소스 문제 (13장)</td></tr>
+<tr><td>3</td><td>에이전트 점이 초록인가</td><td>모니터 상단</td><td><code>server_url</code>, Tailscale, 방화벽</td></tr>
+<tr><td>4</td><td>에이전트 트레이가 초록인가</td><td>강단 PC 트레이 아이콘 툴팁</td><td>회색: PowerPoint 또는 서버 연결 문제 (아래 표)</td></tr>
+<tr><td>5</td><td>슬라이드쇼(F5) 중인가</td><td>PowerPoint</td><td>편집 화면은 일부러 전송하지 않음</td></tr>
+<tr><td>6</td><td>가사가 엉뚱한가</td><td>모니터의 현재 자막과 PPT 비교</td><td>17장, <code>font_size_ratio</code>, <code>manual_overrides</code></td></tr>
+<tr><td>7</td><td>그래도 안 되면</td><td>로그 확인 (18-3)</td><td>로그를 첨부해 문의</td></tr>
+</table>
+<h3>18-2. 증상별 해결표</h3>
+<table>
+<tr><th>증상</th><th>가능한 원인</th><th>확인 / 해결</th></tr>
+<tr><td>에이전트 트레이가 계속 <b>회색</b>, 툴팁 "PowerPoint 를 찾는 중"</td><td>PowerPoint가 실행 중이 아님, 또는 PowerPoint와 에이전트의 <b>실행 권한이 다름</b></td><td>PowerPoint 실행. 한쪽만 관리자 권한으로 실행하면 COM 접속이 안 될 수 있으니 둘 다 같은 권한(일반 사용자)으로 실행 (일반적인 Windows COM 특성이며 이 프로젝트에서 재현하지는 못했음)</td></tr>
+<tr><td>트레이 <b>회색</b>, 툴팁 "서버 미연결"</td><td>서버가 꺼져 있음, 주소/포트 오류, 방화벽, Tailscale 미연결</td><td>방송 PC 서버 실행 확인 → <code>server_url</code> 확인 → 양쪽 Tailscale이 같은 계정인지 → 방화벽</td></tr>
+<tr><td>트레이 <b>초록</b>인데 자막이 안 바뀜</td><td>슬라이드쇼 중이 아님</td><td>F5로 슬라이드쇼 시작. 툴팁이 "슬라이드쇼 대기 중"이면 이 경우</td></tr>
+<tr><td>트레이 <b>빨강</b></td><td>PowerPoint가 도중에 종료/응답 없음 등 예외</td><td>PowerPoint 재시작. 자동으로 5초 뒤 다시 연결. 반복되면 <code>agent.log</code>의 "감시 오류" 확인</td></tr>
+<tr><td>모니터는 되는데 OBS에서 안 보임</td><td>OBS 소스 URL/크기/레이어/가시성</td><td>13장 점검. 소스 우클릭 → 속성 → 현재 페이지 새로고침</td></tr>
+<tr><td>자막이 잠깐 비었다가 돌아옴</td><td>OBS "장면이 보이지 않을 때 소스 새로고침" 켜짐</td><td>옵션 해제</td></tr>
+<tr><td>미리보기 글씨까지 자막에 나옴</td><td>미리보기가 가사의 80% 이상 크기</td><td>17장. <code>font_size_ratio</code> 올리기</td></tr>
+<tr><td>가사 일부 줄이 빠짐</td><td>줄마다 폰트 크기가 다름</td><td>17장. 크기를 맞추거나 <code>font_size_ratio</code> 내리기</td></tr>
+<tr><td>찬양 끝났는데 마지막 가사가 남아 있음</td><td>슬라이드쇼 종료 시 자막을 지우지 않는 동작</td><td>빈 슬라이드로 넘기거나 <b>자막 강제 숨기기</b> (14-3)</td></tr>
+<tr><td>지연시간이 항상 <b>0 ms</b></td><td>두 PC의 시계 차이로 음수가 나와 0으로 보정됨</td><td>Windows 설정에서 시간 자동 동기화 켜기</td></tr>
+<tr><td>지연시간이 <b>수백 ms 이상</b></td><td>네트워크 지연 또는 시계 차이</td><td>Tailscale이 직접 연결(P2P)인지 릴레이인지 확인 (<code>tailscale status</code>)</td></tr>
+<tr><td>설정을 바꿨는데 반영이 안 됨</td><td>프로그램을 재시작하지 않음, 또는 <code>Program Files</code> 쓰기 권한으로 저장 실패</td><td>프로그램 종료 후 재실행. 저장이 안 되면 메모장을 관리자 권한으로 실행</td></tr>
+<tr><td>모니터의 수동 조작 버튼이 "실패: 403"</td><td>모니터를 방송 PC 본인이 아닌 다른 기기에서 열었음</td><td>방송 PC에서 열거나, 서버 <code>allow_remote_override</code>를 <code>true</code>로 (VPN 안에서만)</td></tr>
+<tr><td>에이전트가 401로 거절됨</td><td>서버와 에이전트의 <code>auth_token</code> 불일치</td><td>양쪽 값을 같게 맞춤</td></tr>
+<tr><td>8765 포트를 이미 다른 프로그램이 사용</td><td>포트 충돌</td><td>서버 <code>port</code> 변경 + 16-3의 항목 같이 변경</td></tr>
+<tr><td>에이전트를 두 번 실행함</td><td>단일 실행 보호가 없어 중복 전송 가능</td><td>트레이에 아이콘이 2개면 하나를 종료 (개선 아이디어 25장)</td></tr>
+</table>
+<h3>18-3. 로그 읽는 법</h3>
+<p>로그는 문제 분석의 1순위 자료입니다. 각 줄은 <code>시각 단계 이름: 내용</code> 형식입니다. 아래는 실제 실행에서 나온 로그 예입니다.</p>
+{{fig 33_term_agent_log.png|에이전트 로그: PowerPoint 연결, 상태 변화, 슬라이드 전송, 서버 연결}}
+{{fig 32_term_server_log.png|서버 로그: 에이전트 접속, 슬라이드 수신, 수동 조작, 연결 끊김}}
+<table>
+<tr><th>단계</th><th>의미</th></tr>
+<tr><td><code>INFO</code></td><td>정상 동작 기록</td></tr>
+<tr><td><code>WARNING</code></td><td>문제가 될 수 있지만 계속 동작 (서버 끊김, 하트비트 타임아웃 등)</td></tr>
+<tr><td><code>ERROR</code> / 스택 트레이스</td><td>예외 발생. 문의할 때 이 부분을 함께 첨부</td></tr>
+<tr><td><code>DEBUG</code></td><td>자세한 추적 (설정에서 <code>log_level</code>을 DEBUG로 해야 기록)</td></tr>
+</table>
+<h3>18-4. 로그 메시지 사전</h3>
+<table class="small">
+<tr><th>로그 메시지</th><th>출처</th><th>뜻 / 조치</th></tr>
+<tr><td><code>PowerPoint 연결됨</code></td><td>에이전트</td><td>정상. PowerPoint에 접속함</td></tr>
+<tr><td><code>status: no_powerpoint ...</code></td><td>에이전트</td><td>PowerPoint를 못 찾음. 5초마다 재시도</td></tr>
+<tr><td><code>status: no_slideshow</code></td><td>에이전트</td><td>슬라이드쇼 중이 아님</td></tr>
+<tr><td><code>status: tracking 파일명 #N</code></td><td>에이전트</td><td>슬라이드쇼 추적 시작/진행</td></tr>
+<tr><td><code>slide #N -&gt; '가사...'</code></td><td>에이전트</td><td>N번 슬라이드의 가사를 서버로 전송함</td></tr>
+<tr><td><code>PowerPoint 이벤트 후킹 실패 -&gt; 폴링만 사용</code></td><td>에이전트</td><td>이벤트 연결 실패. 폴링으로 계속 동작하므로 치명적이지 않음 (0.2초 이내 지연)</td></tr>
+<tr><td><code>도형 읽기 실패 (건너뜀)</code></td><td>에이전트</td><td>특정 도형을 읽지 못해 건너뜀. 해당 도형 글자만 빠짐</td></tr>
+<tr><td><code>감시 오류 (PowerPoint 종료됐을 수 있음) -&gt; 재연결</code></td><td>에이전트</td><td>COM 호출 예외. 5초 뒤 재접속</td></tr>
+<tr><td><code>서버 연결됨 ws://...</code></td><td>에이전트</td><td>서버에 붙음 (재연결 포함)</td></tr>
+<tr><td><code>서버 연결 실패/끊김: ...</code></td><td>에이전트</td><td>뒤의 사유(거절, 시간 초과 등)와 함께 재연결 시도</td></tr>
+<tr><td><code>서버가 재연결을 요청함</code></td><td>에이전트</td><td>모니터의 강제 재연결 버튼에 응답</td></tr>
+<tr><td><code>agent connected from IP</code></td><td>서버</td><td>에이전트가 접속함 (IP로 어느 PC인지 확인 가능)</td></tr>
+<tr><td><code>slide_update #N '가사'</code></td><td>서버</td><td>슬라이드 업데이트 수신</td></tr>
+<tr><td><code>agent disconnected (text frozen)</code></td><td>서버</td><td>에이전트 연결이 끊겨 마지막 자막을 유지 중</td></tr>
+<tr><td><code>agent heartbeat timeout (text frozen)</code></td><td>서버</td><td>5초간 신호 없음. 연결은 열려 있지만 에이전트가 응답하지 않음</td></tr>
+<tr><td><code>override/text ... , override/hide -&gt; True/False, override/reconnect agents=N</code></td><td>서버</td><td>수동 조작이 실행됨 (누가 언제 눌렀는지 추적 가능)</td></tr>
+<tr><td><code>invalid json from agent</code></td><td>서버</td><td>에이전트가 형식이 틀린 메시지를 보냄 (버전 불일치 등)</td></tr>
+</table>
+<h3>18-5. 문의할 때 알려 주면 좋은 정보</h3>
+<ul>
+<li>언제(날짜·시각), 무엇을 했을 때, 무엇이 보였는지</li>
+<li>모니터 화면 캡처 (두 점의 색, 배지, 패킷 상태)</li>
+<li>해당 시각 전후의 <code>agent.log</code>와 <code>server.log</code></li>
+<li>구성 (1대/2대), Windows와 PowerPoint 버전, 문제가 된 PPT 파일 (가능하면)</li>
+</ul>
+</section>
+
+<section>
+<h2 class="ch">19. 자주 묻는 질문 (FAQ)</h2>
+<h4>Q1. PowerPoint 대신 구글 슬라이드나 한쇼(한컴오피스)도 되나요?</h4>
+<p>안 됩니다. 이 시스템은 Microsoft PowerPoint의 COM 인터페이스에 의존합니다. 다른 프로그램은 같은 방식으로 읽을 수 없습니다. (PPTX로 저장한 파일을 PowerPoint로 여는 것은 됩니다.)</p>
+<h4>Q2. Mac이나 리눅스에서 되나요?</h4>
+<p>에이전트(강단 PC)는 Windows 전용입니다. 서버(방송 PC)는 Python이 있으면 Linux/Mac에서도 실행되도록 만들어져 있고 개발 환경(Linux)에서 테스트도 했지만, 배포용 exe와 설치 프로그램은 Windows용만 있습니다.</p>
+<h4>Q3. 인터넷이 없어도 되나요?</h4>
+<p>PC 1대 구성이거나 두 PC가 같은 LAN이면 인터넷 없이도 동작합니다(화면 파일이 모두 로컬에 있고 외부 CDN을 쓰지 않음). Tailscale을 쓰는 2대 구성은 Tailscale 연결에 인터넷이 필요합니다. LAN 직접 연결은 구조상 가능하지만 이 문서 작성 시점에 시험하지는 않았습니다.</p>
+<h4>Q4. 강단 대형 스크린 화면에 영향이 있나요?</h4>
+<p>없습니다. 에이전트는 PowerPoint에서 글자와 크기를 <b>읽기만</b> 하며, PPT를 수정하거나 슬라이드쇼 화면을 건드리지 않습니다.</p>
+<h4>Q5. 슬라이드를 뒤로 넘기거나 특정 번호로 점프해도 되나요?</h4>
+<p>됩니다. 매번 "지금 슬라이드가 몇 번인가"를 읽어 그 번호의 가사를 보내므로 순서와 무관합니다. 점프하면 이전/다음 캐시도 새로 채워집니다.</p>
+<h4>Q6. 슬라이드를 넘기는 속도가 매우 빠르면?</h4>
+<p>폴링 주기(0.2초)보다 빠르게 여러 장을 넘기면 중간 슬라이드는 건너뛰고 <b>최종 슬라이드의 가사</b>만 전송될 수 있습니다. 의도된 동작입니다(중간 장을 보여줄 필요가 없음). 오버레이도 전환 중 새 값이 오면 최신 값만 반영합니다.</p>
+<h4>Q7. 자막 디자인(색, 위치, 글꼴)을 바꿀 수 있나요?</h4>
+<p>가능하지만 설정 화면은 없고 <code>overlay.html</code>의 CSS를 수정해 다시 빌드해야 합니다 (13-4, 24장).</p>
+<h4>Q8. 동시에 여러 대의 강단 PC를 연결할 수 있나요?</h4>
+<p>서버는 여러 에이전트 연결을 허용하지만 <b>가장 최근에 온 메시지가 현재 상태를 덮어씁니다</b>. 한 번에 한 대만 쓰는 것을 전제로 설계했습니다.</p>
+<h4>Q9. 영어/다국어 자막이나 번역은요?</h4>
+<p>현재 지원하지 않습니다. PPT의 글자를 있는 그대로 보냅니다. (25장 개선 아이디어)</p>
+<h4>Q10. 설교 PPT 내용도 자막으로 나가나요?</h4>
+<p>슬라이드쇼를 하는 PPT의 큰 글씨가 모두 대상입니다. 설교 PPT를 슬라이드쇼로 돌릴 때는 모니터에서 <b>자막 강제 숨기기</b>를 켜 두거나, 해당 구간에서는 에이전트를 종료해 두세요.</p>
+<h4>Q11. 이 프로그램이 PPT 파일이나 내용을 외부로 보내나요?</h4>
+<p>에이전트는 <b>설정한 서버 주소(방송 PC)</b>로만 슬라이드의 가사 텍스트와 이전/다음 가사, 슬라이드 번호, 파일 이름을 보냅니다. 외부 인터넷 서비스로 보내는 코드는 없습니다. (Tailscale 자체의 통신은 별개입니다.)</p>
+<h4>Q12. 비용이 드나요?</h4>
+<p>이 프로그램과 사용한 라이브러리는 무료/오픈소스이며, Tailscale은 개인 사용 무료 요금제를 전제로 합니다(요금제 정책은 변경될 수 있으니 직접 확인하세요). 코드 서명 인증서를 구입하면 비용이 발생하지만 필수는 아닙니다.</p>
+<h4>Q13. 서버를 꼭 방송 PC에서 돌려야 하나요?</h4>
+<p>아닙니다. 서버는 OBS가 접근할 수 있는 어떤 PC에서든 돌릴 수 있습니다. 다만 OBS 브라우저 소스 URL과 에이전트의 <code>server_url</code>이 그 PC를 가리키도록 맞춰야 합니다.</p>
+<h4>Q14. 업데이트는 어떻게 하나요?</h4>
+<p>새 설치 파일을 그대로 실행하면 덮어 설치되며, <code>config.json</code>은 보존됩니다. 설치 전에 프로그램을 종료해 두세요.</p>
+<h4>Q15. 지금 상태로 실전에 써도 되나요?</h4>
+<p>PowerPoint 연동과 PC 1대 구성은 직접 테스트에서 동작이 확인되었습니다. 그러나 <b>2대 구성, 장시간 운영, 실제 교회 환경의 네트워크</b>는 검증되지 않았으므로 <b>첫 실전 전에 반드시 리허설</b>을 하고, 처음에는 기존 방식(화면 캡처)을 예비로 켜 두기를 권합니다(22장).</p>
+</section>

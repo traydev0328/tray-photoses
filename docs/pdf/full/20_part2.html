@@ -1,0 +1,233 @@
+<section class="part"><div class="pn">PART II</div><h1>원리</h1><p>어떻게 100% 정확한 자막이 실시간으로 따라오는가</p></section>
+
+<section>
+<h2 class="ch">3. 핵심 원리 다섯 가지</h2>
+<p>이 시스템의 품질은 다섯 가지 아이디어에서 나옵니다. 각각을 "무엇을, 왜, 어떻게, 어디에 구현했나" 순서로 설명합니다.</p>
+
+<h3>3-1. 원리 ①  화면을 읽지 않고 PPT의 "글자"를 읽는다 (COM)</h3>
+<p>PPT 가사를 방송에 올리는 가장 흔한 두 가지 방법을 비교하면 이 프로젝트가 왜 COM을 택했는지 분명해집니다.</p>
+<table>
+<tr><th>방식</th><th>원리</th><th>장점</th><th>단점</th></tr>
+<tr><td>화면 캡처 (RustDesk 등)</td><td>PPT 화면 전체를 영상으로 보냄</td><td>설정이 쉬움</td><td>가사만 분리 불가, 화질·지연, 배경까지 노출</td></tr>
+<tr><td>OCR (글자 인식)</td><td>캡처한 화면에서 글자를 이미지 인식으로 읽음</td><td>PowerPoint 없이도 가능</td><td>오인식·누락, 배경에 따라 정확도 변동, CPU 부담, 인식 지연</td></tr>
+<tr class="hl"><td><b>COM API (본 프로젝트)</b></td><td>PowerPoint 프로그램에게 "지금 슬라이드의 글자를 달라"고 직접 요청</td><td><b>100% 정확</b>, 글자 크기·위치 정보까지 얻음, 가볍고 빠름</td><td>Windows + PowerPoint 설치 필요</td></tr>
+</table>
+<div class="callout"><b>COM(Component Object Model)이란?</b> Windows 프로그램들이 서로를 조종할 수 있게 하는 표준 통로입니다. 엑셀 매크로(VBA)가 PowerPoint를 움직이는 것도 같은 통로를 씁니다. Python에서는 <code>pywin32</code> 라이브러리의 <code>win32com</code>으로 이 통로에 접근합니다. 이 프로젝트에서 에이전트는 "이미 실행 중인 PowerPoint"에 접속(<code>GetActiveObject</code>)해서 슬라이드쇼 창, 현재 슬라이드 번호, 각 도형의 글자와 크기를 물어봅니다.</div>
+<p>핵심은 <b>글자 자체를 받는다</b>는 점입니다. 화면에 어떤 배경이 깔려 있든, 글자가 얼마나 화려하든 받아 오는 문자열은 PPT에 입력된 글자와 완전히 같습니다. 그래서 오타가 생기지 않습니다. (PPT 자체의 오타는 당연히 그대로 나옵니다. 예: 샘플 PPT의 "우린 서네 주님과 함께"는 일부러 지시서 예시 그대로 넣은 것입니다.)</p>
+{{src tray-caption-agent/ppt_watcher.py ComBackend.connect}}
+<p>위 코드가 PowerPoint에 접속하는 부분입니다. <code>GetActiveObject</code>는 새 PowerPoint를 띄우지 않고 <b>이미 켜져 있는 인스턴스</b>를 가져옵니다. 켜져 있지 않으면 예외가 나고, 감시 루프가 5초 뒤에 다시 시도합니다(5장). 이벤트 연결(<code>WithEvents</code>)이 실패해도 예외를 삼키고 폴링만으로 계속 동작합니다. 즉 이벤트는 "있으면 좋은 가속 장치"이고, 필수가 아닙니다.</p>
+
+<h3>3-2. 원리 ②  어떤 글자가 "가사"인가: 폰트 80% 규칙</h3>
+<p>슬라이드에는 가사 말고도 여러 글자가 있습니다. 교회 PPT를 떠올려 보면 다음과 같습니다.</p>
+<ul>
+<li>큰 글씨의 <b>가사 본문</b> (자막으로 쓸 것)</li>
+<li>작은 글씨의 <b>"다음 가사" 미리보기</b></li>
+<li>모서리의 <b>교회 로고/이름</b></li>
+<li><b>페이지 번호</b> (예: 3 / 12)</li>
+</ul>
+<p>이 중 방송에 내보낼 것은 가사 본문뿐입니다. 사람은 "큰 글씨가 가사"라고 직관적으로 알지만 컴퓨터는 규칙이 필요합니다. 그래서 다음 규칙을 씁니다.</p>
+<div class="ok"><b>규칙</b>: 슬라이드의 모든 텍스트 상자에서 <b>가장 큰 폰트 크기</b>를 찾고, 그 <b>80% 이상</b>인 상자만 가사로 채택한다. 채택된 상자는 위→아래, 왼쪽→오른쪽 순으로 이어 붙인다.</div>
+<p>실제 샘플 PPT 슬라이드에 이 규칙을 적용한 결과입니다. 초록 실선은 채택, 빨간 점선은 제외입니다. 각 상자 위의 꼬리표가 폰트 크기와 판정을 보여 줍니다. (이 그림은 실제 추출 규칙과 같은 계산으로 만들었습니다.)</p>
+{{fig2 40_ppt_slide1_judged.png|슬라이드 1: 54pt 가사만 채택, 18pt 미리보기·14pt 로고·12pt 쪽번호는 제외|40_ppt_slide2_judged.png|슬라이드 2: 같은 규칙이 모든 슬라이드에 적용됨}}
+<div class="fig">
+<svg viewBox="0 0 900 250" xmlns="http://www.w3.org/2000/svg">
+ <rect x="20" y="10" width="460" height="230" rx="8" fill="#10182a" stroke="#345"/>
+ <rect x="40" y="22" width="110" height="22" fill="none" stroke="#e55" stroke-dasharray="4"/><text x="95" y="38" fill="#aab" font-size="11" text-anchor="middle">TRAY CHURCH (14pt)</text>
+ <rect x="50" y="80" width="380" height="80" fill="none" stroke="#3c6" stroke-width="2"/>
+ <text x="240" y="115" fill="#fff" font-size="22" font-weight="800" text-anchor="middle">주의 은혜 이곳에 가득해</text><text x="240" y="145" fill="#fff" font-size="22" font-weight="800" text-anchor="middle">우린 서네 주님과 함께</text>
+ <rect x="50" y="190" width="260" height="22" fill="none" stroke="#e55" stroke-dasharray="4"/><text x="180" y="206" fill="#aab" font-size="12" text-anchor="middle">다음: 이 땅 위에 주의 나라가 (18pt)</text>
+ <rect x="410" y="214" width="62" height="18" fill="none" stroke="#e55" stroke-dasharray="4"/><text x="441" y="227" fill="#aab" font-size="10" text-anchor="middle">1 / 5 (12pt)</text>
+ <text x="250" y="70" fill="#7e9" font-size="12" text-anchor="middle">가사 본문 54pt</text>
+ <g font-size="14"><text x="520" y="40" font-weight="700">계산 예</text>
+ <text x="520" y="70">가장 큰 폰트 = 54pt</text><text x="520" y="95">기준 = 54 × 0.8 = <tspan font-weight="700">43.2pt</tspan></text>
+ <text x="520" y="130" fill="#2a8a4a">● 54pt 가사 → 채택 ✔</text><text x="520" y="155" fill="#b33">● 18pt 미리보기 → 제외</text><text x="520" y="180" fill="#b33">● 14pt 로고 → 제외</text><text x="520" y="205" fill="#b33">● 12pt 페이지 번호 → 제외</text></g>
+</svg>
+{{cap 폰트 80% 규칙의 계산 과정}}</div>
+<p>이 규칙의 구현은 <code>text_extractor.py</code> 한 파일(52줄)에 모여 있습니다.</p>
+{{file tray-caption-agent/text_extractor.py}}
+<h4>구현의 세부 규칙</h4>
+<table>
+<tr><th>세부 규칙</th><th>이유</th></tr>
+<tr><td>줄바꿈 문자 통일: <code>\r</code>(문단), <code>\x0b</code>(Shift+Enter 줄바꿈), 유니코드 줄 구분자를 모두 <code>\n</code>으로</td><td>PowerPoint는 문단과 줄바꿈에 서로 다른 특수 문자를 쓰기 때문. 웹에서는 <code>\n</code> 하나로 통일해야 줄 구분이 정확함</td></tr>
+<tr><td>각 줄의 앞뒤 공백 제거, 빈 줄 삭제</td><td>PPT 편집 중 생긴 여백성 줄이 자막 높이를 키우는 것을 방지</td></tr>
+<tr><td>폰트 크기를 알 수 없는 상자는 (크기를 아는 상자가 하나라도 있으면) 제외</td><td>"알 수 없는 것을 방송에 내보내지 않는다"는 안전 원칙</td></tr>
+<tr><td>크기 정보가 전혀 없으면 전부 사용</td><td>그래도 아무것도 안 나오는 것보다는 낫다는 판단</td></tr>
+<tr><td>정렬: 위치(top)를 소수 첫째 자리까지 반올림 후, 같으면 왼쪽(left) 순</td><td>같은 줄에 놓인 상자(좌우로 나란히)를 읽는 순서대로 이어 붙이기 위함</td></tr>
+<tr><td>상자 안에서 글자가 여러 크기로 섞여 있으면 <b>가장 큰 글자</b>를 그 상자의 크기로 간주</td><td>제목 한 단어만 크게 쓴 상자 등에서 상자가 통째로 제외되는 것을 방지</td></tr>
+</table>
+<div class="callout"><b>규칙이 안 맞을 때는?</b> 이번 주 PPT가 이 규칙으로 잘 안 읽히면 두 가지 안전망이 있습니다. (1) <code>config.json</code>의 <code>manual_overrides</code>로 슬라이드별 가사를 직접 지정하거나, (2) 모니터 화면에서 텍스트를 직접 입력해 교체합니다. 또한 <code>font_size_ratio</code> 값을 바꿔 규칙의 엄격함을 조정할 수 있습니다(16장).</div>
+{{src tray-caption-agent/text_extractor.py resolve_override}}
+<p><code>resolve_override</code>는 수동 지정 값을 찾는 함수로, <code>"파일명#슬라이드번호"</code> 키가 <code>"슬라이드번호"</code> 키보다 우선합니다. 예를 들어 같은 설정 파일로 여러 PPT를 다룰 때 특정 파일의 12번만 바꾸려면 <code>"찬양.pptx#12"</code>를 씁니다.</p>
+
+<h3>3-3. 원리 ③  슬라이드 전환 감지: 이벤트 + 폴링 하이브리드</h3>
+<p>"슬라이드가 넘어갔다"를 아는 방법은 두 가지입니다.</p>
+<table>
+<tr><th>방법</th><th>원리</th><th>장점</th><th>단점</th></tr>
+<tr><td>이벤트(Event)</td><td>PowerPoint가 슬라이드를 넘길 때 "넘어갔어요!"라고 먼저 알려 줌</td><td>즉각 반응, CPU를 안 씀</td><td>가끔 이벤트가 누락될 수 있음</td></tr>
+<tr><td>폴링(Polling)</td><td>일정 간격으로 "지금 몇 번 슬라이드야?"라고 물어봄</td><td>누락이 없음</td><td>간격만큼 늦을 수 있음</td></tr>
+</table>
+<p>예배 방송에서 가장 나쁜 상황은 "자막이 안 넘어가고 멈춰 있는 것"입니다. 그래서 둘을 함께 씁니다. 이벤트가 오면 즉시 반응하고, 이벤트를 놓쳐도 <b>최대 0.2초 안에</b> 폴링이 변화를 발견합니다.</p>
+<div class="fig">
+<svg viewBox="0 0 900 150" xmlns="http://www.w3.org/2000/svg">
+ <line x1="30" y1="80" x2="880" y2="80" stroke="#678" stroke-width="2"/>
+ <g stroke="#9ab" stroke-width="2"><line x1="90" y1="70" x2="90" y2="90"/><line x1="170" y1="70" x2="170" y2="90"/><line x1="250" y1="70" x2="250" y2="90"/><line x1="330" y1="70" x2="330" y2="90"/><line x1="410" y1="70" x2="410" y2="90"/><line x1="490" y1="70" x2="490" y2="90"/><line x1="570" y1="70" x2="570" y2="90"/><line x1="650" y1="70" x2="650" y2="90"/><line x1="730" y1="70" x2="730" y2="90"/><line x1="810" y1="70" x2="810" y2="90"/></g>
+ <text x="450" y="115" text-anchor="middle" font-size="12" fill="#567">▲ 0.2초 간격 폴링 (눈금)</text>
+ <circle cx="300" cy="40" r="9" fill="#3a7"/><text x="300" y="22" text-anchor="middle" font-size="12" fill="#255">이벤트 도착 → 즉시 반응</text>
+ <circle cx="690" cy="40" r="9" fill="#d55"/><text x="690" y="22" text-anchor="middle" font-size="12" fill="#833">이벤트 누락!</text>
+ <path d="M690,50 L690,66" stroke="#d55" stroke-width="2" stroke-dasharray="3"/><circle cx="730" cy="80" r="7" fill="#37b"/><text x="780" y="62" font-size="12" fill="#236">다음 폴링(≤0.2초)이 보정</text>
+</svg>
+{{cap 하이브리드 감지: 이벤트를 놓쳐도 폴링이 0.2초 안에 따라잡는다}}</div>
+<p>구현은 <b>감시 스레드 하나</b>가 맡습니다. 이 스레드는 대기 중에 이벤트가 오면 즉시 깨어나고(<code>threading.Event.wait(poll)</code>), 아니면 폴링 주기(기본 0.2초)마다 깨어납니다. 이벤트 핸들러 자체는 "깨워라"는 신호(<code>poke</code>)만 보냅니다. 실제 읽기는 항상 감시 스레드 한 곳에서 일어나므로, COM 객체를 여러 스레드가 동시에 만지는 위험이 없습니다.</p>
+{{src tray-caption-agent/ppt_watcher.py PptWatcher.run}}
+{{src tray-caption-agent/ppt_watcher.py PptWatcher._tick}}
+<p><code>_tick</code>의 마지막 부분을 보면 <b>중복 제거</b>도 하고 있습니다. (프레젠테이션 이름, 슬라이드 번호, 현재·이전·다음 텍스트)가 직전과 같으면 아무것도 보내지 않습니다. 이벤트와 폴링이 같은 변화를 두 번 발견해도 서버에는 한 번만 전달되는 이유입니다.</p>
+
+<h3>3-4. 원리 ④  미리 읽어 두기 (캐시)</h3>
+<p>슬라이드가 넘어간 다음에 그 슬라이드를 읽기 시작하면 읽는 시간만큼 자막이 늦어집니다. COM 호출은 도형 수만큼 반복되므로 슬라이드가 복잡하면 수십 ms가 걸릴 수 있습니다. 그래서 <b>이전 / 현재 / 다음</b> 3장을 미리 읽어 메모리에 둡니다. 다음 슬라이드로 넘어가면 이미 읽어 둔 텍스트를 즉시 전송하고, 그 사이에 새로운 "다음" 슬라이드를 미리 읽습니다.</p>
+{{file tray-caption-agent/cache.py}}
+<table>
+<tr><th>동작</th><th>설명</th></tr>
+<tr><td><code>triplet(index)</code></td><td>(이전, 현재, 다음) 텍스트를 한 번에 돌려줌. 이때 앞뒤 슬라이드도 캐시에 적재</td></tr>
+<tr><td>윈도우 밖 삭제</td><td>이전/현재/다음 3칸 밖의 캐시는 지워 메모리가 계속 늘지 않게 함</td></tr>
+<tr><td>숨김 슬라이드 건너뜀</td><td>슬라이드쇼에서 "숨기기"한 슬라이드는 실제로 보이지 않으므로 prev/next 계산에서 건너뜀</td></tr>
+<tr><td><code>invalidate()</code></td><td>슬라이드쇼가 끝나면 비워서, 다음 슬라이드쇼 때 편집된 내용이 반영되게 함</td></tr>
+</table>
+<p>모니터 화면의 "다음(예상) 가사"와 "이전 가사" 미리보기가 바로 이 캐시의 값입니다.</p>
+
+<h3>3-5. 원리 ⑤  끊겨도 방송은 깨지지 않게 (freeze)</h3>
+<p>방송 사고 중 가장 눈에 띄는 것은 자막이 <b>깜빡이거나, 갑자기 사라지거나, 엉뚱한 글자로 바뀌는 것</b>입니다. 네트워크는 언제든 끊길 수 있으므로, "끊겼을 때 시스템이 어떻게 행동하는가"가 곧 방송 품질입니다. 이 시스템은 다음 원칙을 따릅니다.</p>
+<div class="ok"><b>원칙</b>: 끊김은 <b>표시만 바꾸고</b>, 화면의 글자는 <b>절대 바꾸지 않는다</b>. 새로운 확실한 정보가 도착해야만 글자를 바꾼다.</div>
+<table>
+<tr><th>누가</th><th>무엇이 끊겼을 때</th><th>행동</th></tr>
+<tr><td>서버</td><td>에이전트 연결이 끊기거나 하트비트가 5초 없음</td><td><code>connected=false</code>로만 바꾸고 <code>current</code> 텍스트는 유지. 모니터에 FREEZE 배지 표시</td></tr>
+<tr><td>오버레이 페이지</td><td>서버와의 WebSocket이 끊김</td><td>화면의 글자와 바를 그대로 두고, 1초 → 2초 → 3초(최대) 간격으로 조용히 재연결</td></tr>
+<tr><td>에이전트</td><td>서버와의 WebSocket이 끊김</td><td>1 → 2 → 4 → 8 → 15초(최대) 간격으로 재연결. 연결되면 <b>현재 슬라이드 상태를 즉시 재전송</b></td></tr>
+</table>
+<div class="fig">
+<svg viewBox="0 0 900 140" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="a2" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#456"/></marker></defs>
+ <rect x="20" y="40" width="180" height="60" rx="10" fill="#dff0e0" stroke="#5a8"/><text x="110" y="66" text-anchor="middle" font-weight="700">정상</text><text x="110" y="86" text-anchor="middle" font-size="12">자막 실시간 갱신</text>
+ <rect x="360" y="40" width="190" height="60" rx="10" fill="#ffe9c9" stroke="#d9983b"/><text x="455" y="66" text-anchor="middle" font-weight="700">FREEZE</text><text x="455" y="86" text-anchor="middle" font-size="12">마지막 자막 유지 + 끊김 표시</text>
+ <rect x="700" y="40" width="180" height="60" rx="10" fill="#dff0e0" stroke="#5a8"/><text x="790" y="66" text-anchor="middle" font-weight="700">복구</text><text x="790" y="86" text-anchor="middle" font-size="12">현재 슬라이드로 즉시 갱신</text>
+ <line x1="200" y1="62" x2="358" y2="62" stroke="#456" stroke-width="2" marker-end="url(#a2)"/><text x="279" y="54" text-anchor="middle" font-size="11" fill="#567">끊김/5초 무신호</text>
+ <line x1="550" y1="62" x2="698" y2="62" stroke="#456" stroke-width="2" marker-end="url(#a2)"/><text x="624" y="54" text-anchor="middle" font-size="11" fill="#567">재연결 + 상태 재전송</text>
+ <text x="455" y="124" text-anchor="middle" font-size="12" fill="#567">에이전트 재연결 간격: 1 → 2 → 4 → 8 → 15초 (지수 백오프)</text>
+</svg>
+{{cap 연결 상태 전이와 재연결}}</div>
+<p>실제로 에이전트를 끊어 보면 어떻게 보일까요? 아래는 에이전트 종료 후 2초, 그리고 7초 뒤의 모니터 화면입니다. 2초 시점에는 아직 서버 쪽에서 "끊김"을 판정하기 전이지만 소켓이 닫혔으므로 곧바로 빨간 점이 됩니다. 두 화면 모두 <b>자막 텍스트는 그대로</b>입니다.</p>
+{{fig2 69_monitor_agent_gone_2s.png|에이전트 종료 후 2초|70_monitor_agent_gone_7s.png|에이전트 종료 후 7초: 자막 유지, 연결 표시만 빨강}}
+<p>방송 화면(오버레이) 쪽은 어떨까요? 에이전트가 끊긴 경우, 그리고 서버 자체가 종료된 경우 모두 자막이 그대로입니다.</p>
+{{fig2 13_overlay_freeze_agent_down.png|에이전트가 끊겨도 방송 자막은 유지|15_overlay_freeze_server_down.png|서버가 종료돼도 이미 로드된 오버레이는 마지막 자막을 유지}}
+<p>복구 장면입니다. 에이전트가 다시 붙으면 점이 초록으로 돌아오고 현재 슬라이드로 갱신됩니다.</p>
+{{fig 71_monitor_agent_back.png|에이전트 복귀 후: 연결 표시가 초록으로 돌아오고 슬라이드 상태가 갱신됨}}
+</section>
+
+<section>
+<h2 class="ch">4. 슬라이드 한 장이 넘어갈 때 일어나는 일</h2>
+<p>강단에서 PPT를 한 장 넘기는 순간부터 방송 화면의 자막이 바뀔 때까지의 모든 단계를 시간 순서대로 따라가 봅니다. 이 장은 시스템 전체가 어떻게 맞물리는지 이해하는 가장 좋은 방법입니다.</p>
+<div class="fig">
+<svg viewBox="0 0 900 470" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="s1" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0,0 L9,3.5 L0,7 z" fill="#345"/></marker></defs>
+ <g font-size="12" text-anchor="middle" font-weight="700">
+  <rect x="10" y="8" width="120" height="30" rx="6" fill="#fff" stroke="#789"/><text x="70" y="28">PowerPoint</text>
+  <rect x="160" y="8" width="130" height="30" rx="6" fill="#e8f1ff" stroke="#68a"/><text x="225" y="28">ppt_watcher</text>
+  <rect x="320" y="8" width="130" height="30" rx="6" fill="#e8f1ff" stroke="#68a"/><text x="385" y="28">cache+extractor</text>
+  <rect x="480" y="8" width="110" height="30" rx="6" fill="#dff0e0" stroke="#5a8"/><text x="535" y="28">ws_client</text>
+  <rect x="620" y="8" width="120" height="30" rx="6" fill="#f3eefa" stroke="#85a"/><text x="680" y="28">server</text>
+  <rect x="770" y="8" width="120" height="30" rx="6" fill="#fff" stroke="#789"/><text x="830" y="28">overlay.html</text>
+ </g>
+ <g stroke="#9ab" stroke-dasharray="4"><line x1="70" y1="38" x2="70" y2="460"/><line x1="225" y1="38" x2="225" y2="460"/><line x1="385" y1="38" x2="385" y2="460"/><line x1="535" y1="38" x2="535" y2="460"/><line x1="680" y1="38" x2="680" y2="460"/><line x1="830" y1="38" x2="830" y2="460"/></g>
+ <g stroke="#345" stroke-width="1.6" marker-end="url(#s1)" fill="none">
+  <line x1="70" y1="70" x2="223" y2="70"/><line x1="225" y1="105" x2="72" y2="105"/><line x1="70" y1="132" x2="223" y2="132"/>
+  <line x1="225" y1="170" x2="383" y2="170"/><line x1="385" y1="200" x2="72" y2="200"/><line x1="70" y1="224" x2="383" y2="224"/>
+  <line x1="385" y1="262" x2="227" y2="262"/><line x1="225" y1="298" x2="533" y2="298"/>
+  <line x1="535" y1="334" x2="678" y2="334"/><line x1="680" y1="372" x2="828" y2="372"/>
+ </g>
+ <g font-size="11" fill="#223">
+  <text x="78" y="62">① 슬라이드 넘김 + 이벤트 (또는 ≤0.2초 폴링)</text>
+  <text x="80" y="98">② 현재 번호는? → ③ N번</text>
+  <text x="78" y="125">(필요하면) 숨김 여부 확인</text>
+  <text x="233" y="163">④ triplet(N) 요청</text>
+  <text x="95" y="193">⑤ 캐시에 없으면 도형 읽기</text>
+  <text x="80" y="217">(글자·크기·위치 반환)</text>
+  <text x="235" y="255">⑥ (이전, 현재, 다음) 반환</text>
+  <text x="240" y="291">⑦ 변경이면 snapshot 전달 → 시각 찍어 JSON 전송</text>
+  <text x="545" y="327">⑧ slide_update</text>
+  <text x="688" y="365">⑨ state 브로드캐스트</text>
+  <text x="560" y="410" font-size="12" fill="#a33">⑩ 오버레이: 0.3초 페이드아웃 → 글자 교체 → 0.3초 페이드인</text>
+ </g>
+ <rect x="740" y="390" width="150" height="40" rx="6" fill="#fff6dd" stroke="#d3a63b"/><text x="815" y="414" font-size="12" text-anchor="middle">자막이 바뀜</text>
+</svg>
+{{cap 슬라이드 한 장이 넘어갈 때의 메시지 순서}}</div>
+<h3>4-1. 단계별 설명</h3>
+<table>
+<tr><th>#</th><th>누가</th><th>무엇을</th><th>걸리는 시간 (대략)</th></tr>
+<tr><td>①</td><td>강단 운영자 → PowerPoint</td><td>클릭 또는 방향키로 다음 슬라이드로 이동. PowerPoint가 <code>SlideShowNextSlide</code> 이벤트를 발생시킴</td><td>즉시</td></tr>
+<tr><td>②③</td><td>ppt_watcher</td><td>이벤트 핸들러가 감시 스레드를 깨움(<code>poke</code>). 이벤트가 안 오면 폴링이 최대 0.2초 안에 <code>SlideIndex</code> 변화를 발견</td><td>이벤트: 거의 0 / 폴링: 평균 0.1초, 최대 0.2초</td></tr>
+<tr><td>④</td><td>ppt_watcher → cache</td><td><code>triplet(N)</code> 호출</td><td>즉시</td></tr>
+<tr><td>⑤⑥</td><td>cache → extractor</td><td>이전 슬라이드 이동이면 이미 캐시됨(즉시). 새 방향이면 해당 슬라이드의 도형을 COM으로 읽고 80% 규칙 적용. 다음 슬라이드를 미리 적재</td><td>캐시 적중 시 거의 0, 미적중 시 도형 수에 비례 (수 ms~수십 ms)</td></tr>
+<tr><td>⑦</td><td>ppt_watcher → ws_client</td><td>직전과 같은지 비교(중복 제거). 다르면 <code>send_update</code>가 <code>timestamp</code>를 찍어 JSON으로 전송</td><td>즉시</td></tr>
+<tr><td>⑧</td><td>ws_client → server</td><td>WebSocket 메시지 전송 (Tailscale 구간)</td><td>네트워크에 따라 다름. 루프백 기준 1~2ms로 측정</td></tr>
+<tr><td>⑨</td><td>server</td><td>상태 저장(현재/이전/다음, 패킷 카운트, 지연시간 계산) 후 연결된 모든 브라우저에 <code>state</code> 전송</td><td>즉시</td></tr>
+<tr><td>⑩</td><td>overlay.html</td><td>글자 페이드아웃(0.3초) → 교체 → 페이드인(0.3초). 첫 자막이면 바만 페이드인(0.35초)</td><td>약 0.6초 (의도된 부드러운 전환)</td></tr>
+</table>
+<div class="callout"><b>종합</b>: 이벤트가 동작하면 "슬라이드를 넘긴 시점 → 서버가 상태를 받는 시점"은 네트워크 시간을 빼면 사실상 즉시이고, 이벤트가 누락돼도 최대 0.2초입니다. 눈에 보이는 지연은 대부분 <b>의도된 페이드 전환(약 0.6초)</b>입니다. 사용자 PC에서의 실제 체감은 직접 확인해 보시기 바랍니다.</div>
+
+<h3>4-2. 같은 흐름을 화면으로 보기</h3>
+<p>아래는 슬라이드가 넘어갈 때마다 오버레이가 바뀌는 모습입니다. 슬라이드 1부터 5까지 모든 장을 같은 방식으로 따라갑니다.</p>
+{{fig3 02_overlay_slide1.png|슬라이드 1|04_overlay_slide2.png|슬라이드 2|05_overlay_slide3.png|슬라이드 3}}
+{{fig2 50_overlay_slide4.png|슬라이드 4|50_overlay_slide5.png|슬라이드 5 (마지막)}}
+<h3>4-3. 페이드 전환의 중간 프레임</h3>
+<p>자막이 바뀔 때는 갑자기 바뀌지 않고 글자만 부드럽게 사라졌다 나타납니다. 아래는 같은 구간에서 시간 간격을 두고 찍은 세 장입니다. 첫 장은 이전 자막이 사라지는 중, 둘째 장은 전환 직후, 셋째 장은 전환이 끝난 모습입니다. (브라우저 캡처 타이밍은 정확히 맞출 수 없어 중간 상태는 근사치입니다.)</p>
+{{fig3 53_fade_out_mid.png|이전 자막이 흐려지는 중 (전환 시작 약 0.12초)|54_fade_in_mid.png|전환 시작 약 0.54초 시점|55_fade_done.png|전환 완료}}
+<h3>4-4. 이 흐름에서 사라지지 않게 지키는 것들</h3>
+<ul>
+<li><b>순서 보장</b>: WebSocket은 순서가 보장되는 연결이므로 슬라이드 3 → 4 순서로 보낸 메시지는 그 순서대로 도착합니다.</li>
+<li><b>중복 제거</b>: 같은 상태를 두 번 보내지 않으므로 서버/화면이 불필요하게 깜빡이지 않습니다.</li>
+<li><b>덮어쓰기 모델</b>: 서버는 "누적"이 아니라 "현재 상태 하나"를 가집니다. 메시지가 하나 유실돼도 다음 메시지가 현재 상태를 통째로 덮어씁니다.</li>
+<li><b>재연결 시 재전송</b>: 끊긴 사이에 슬라이드가 넘어갔어도, 재연결 직후 에이전트가 마지막 상태를 새 타임스탬프로 다시 보냅니다. (자동 테스트로 검증: <code>test_server_down_freeze_and_recovery</code>)</li>
+</ul>
+</section>
+
+<section>
+<h2 class="ch">5. 상태와 오류 처리: 상태 기계로 보는 시스템</h2>
+<p>이 시스템은 여러 부품이 각자 상태를 가지고 있고, 그 조합이 사용자가 보는 화면(트레이 색, 모니터 점, 자막)을 결정합니다. 부품별 상태를 정리하면 어떤 상황에서 무엇이 보이는지 한눈에 알 수 있습니다.</p>
+
+<h3>5-1. 에이전트의 PowerPoint 감시 상태</h3>
+<table>
+<tr><th>상태 이름</th><th>의미</th><th>다음으로 가는 조건</th></tr>
+<tr><td><code>no_powerpoint</code></td><td>실행 중인 PowerPoint를 못 찾음</td><td>5초 간격으로 재시도 → 성공하면 <code>no_slideshow</code></td></tr>
+<tr><td><code>no_slideshow</code></td><td>PowerPoint는 있지만 슬라이드쇼 중이 아님(편집 화면)</td><td>슬라이드쇼 시작 → <code>tracking</code></td></tr>
+<tr><td><code>tracking</code></td><td>슬라이드쇼 추적 중</td><td>슬라이드쇼 종료 → <code>no_slideshow</code>, PowerPoint 종료/오류 → <code>error</code></td></tr>
+<tr><td><code>error</code></td><td>COM 호출이 예외를 냄(예: PowerPoint가 도중에 종료됨)</td><td>예외를 로그에 남기고 연결을 정리한 뒤 5초 후 <code>no_powerpoint</code>부터 다시</td></tr>
+</table>
+<div class="fig">
+<svg viewBox="0 0 900 200" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="m1" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0,0 L9,3.5 L0,7 z" fill="#345"/></marker></defs>
+ <g font-size="13" font-weight="700" text-anchor="middle">
+ <rect x="20" y="70" width="150" height="50" rx="10" fill="#eee" stroke="#999"/><text x="95" y="100">no_powerpoint</text>
+ <rect x="270" y="70" width="150" height="50" rx="10" fill="#e8f1ff" stroke="#68a"/><text x="345" y="100">no_slideshow</text>
+ <rect x="520" y="70" width="150" height="50" rx="10" fill="#dff0e0" stroke="#5a8"/><text x="595" y="100">tracking</text>
+ <rect x="720" y="70" width="150" height="50" rx="10" fill="#ffe1e0" stroke="#d66"/><text x="795" y="100">error</text></g>
+ <g stroke="#345" stroke-width="1.6" fill="none" marker-end="url(#m1)">
+  <line x1="170" y1="85" x2="268" y2="85"/><line x1="420" y1="85" x2="518" y2="85"/><line x1="518" y1="108" x2="422" y2="108"/>
+  <line x1="670" y1="95" x2="718" y2="95"/>
+  <path d="M795,70 C795,20 95,20 95,68"/>
+ </g>
+ <g font-size="11" fill="#345"><text x="219" y="78" text-anchor="middle">PowerPoint 발견</text><text x="469" y="78" text-anchor="middle">F5 시작</text><text x="470" y="128" text-anchor="middle">쇼 종료</text><text x="694" y="88" text-anchor="middle">예외</text><text x="445" y="34" text-anchor="middle">5초 후 재시도</text></g>
+</svg>
+{{cap 에이전트의 PowerPoint 감시 상태 전이}}</div>
+
+<h3>5-2. 트레이 아이콘 색은 어떻게 정해지나</h3>
+<p>트레이 아이콘 색은 "PowerPoint 상태"와 "서버 연결 상태"를 합쳐서 정합니다. 아래는 그 규칙을 구현한 코드입니다.</p>
+{{src tray-caption-agent/main.py AgentApp.status}}
+<table>
+<tr><th>조건 (위에서부터 먼저 맞는 것)</th><th>색</th><th>툴팁 문구</th></tr>
+<tr><td>PowerPoint 상태가 <code>error</code></td><td>🔴 빨강</td><td>오류: (예외 내용)</td></tr>
+<tr><td>PowerPoint를 못 찾음</td><td>⚪ 회색</td><td>PowerPoint 를 찾는 중 (5초마다 재시도)</td></tr>
+<tr><td>서버에 연결 안 됨</td><td>⚪ 회색</td><td>서버 미연결 (자동 재연결 중)</td></tr>
+<tr><td>연결됨 + 슬라이드쇼 아님</td><td>🟢 초록</td><td>연결됨 · 슬라이드쇼 대기 중</td></tr>
+<tr><td>연결됨 + 추적 중</td><td>🟢 초록</td><td>연결됨 · (프레젠테이션 이름) #(번호)</td></tr>
+</table>
+{{fig 17_tray_icon_states.png|트레이 아이콘의 세 가지 색 (정상 / 미연결 / 오류)}}
+</section>

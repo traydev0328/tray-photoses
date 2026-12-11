@@ -1,0 +1,71 @@
+<section class="cover">
+  <div class="brand">TRAY</div>
+  <h1>TRAY CAPTION</h1>
+  <p class="sub">PowerPoint 찬양 가사 → 방송 자막 자동 합성 시스템</p>
+  <p class="sub2">원리 · 구조 · 사용 · 운영 · 개발 총정리본</p>
+  <svg class="coverart" viewBox="0 0 700 200" xmlns="http://www.w3.org/2000/svg">
+    <rect x="10" y="10" width="680" height="180" rx="14" fill="#1b222c"/>
+    <rect x="10" y="130" width="680" height="46" fill="#000" fill-opacity=".6"/>
+    <text x="350" y="160" fill="#fff" font-size="24" font-weight="800" text-anchor="middle">주의 은혜 이곳에 가득해 · 우린 서네 주님과 함께</text>
+    <circle cx="350" cy="68" r="26" fill="#c79a76"/><rect x="310" y="92" width="80" height="40" rx="14" fill="#101018"/>
+  </svg>
+  <p class="meta">버전 1.0 · 2026-12-11<br>저장소: github.com/traydev0328/tray-photoses<br>이 문서의 코드 발췌는 저장소의 실제 소스에서 자동으로 추출했고, 화면 캡처는 실제 실행 결과입니다.</p>
+</section>
+
+<section class="toc2" style="page-break-before:always">
+<h2 class="noh">목차</h2>
+<ul style="list-style:none;padding-left:0">
+<li class="p">PART I · 개요</li>
+<li><b>1장</b> 프로젝트 개요: 배경, 목표, 요구사항</li>
+<li><b>2장</b> 한눈에 보기: 무엇을 어떻게 만들었나</li>
+<li class="p">PART II · 원리</li>
+<li><b>3장</b> 핵심 원리 다섯 가지</li>
+<li><b>4장</b> 슬라이드 한 장이 넘어갈 때 일어나는 일 (단계별 추적)</li>
+<li><b>5장</b> 상태와 오류 처리: 상태 기계로 보는 시스템</li>
+<li class="p">PART III · 구조</li>
+<li><b>6장</b> 전체 아키텍처와 파일 구성</li>
+<li><b>7장</b> 에이전트(강단 PC) 모듈 상세</li>
+<li><b>8장</b> 서버(방송 PC) 모듈 상세</li>
+<li><b>9장</b> 화면(overlay / monitor) 상세</li>
+<li><b>10장</b> 통신 프로토콜과 API 레퍼런스</li>
+<li><b>11장</b> 네트워크와 보안</li>
+<li class="p">PART IV · 사용과 운영</li>
+<li><b>12장</b> 설치</li>
+<li><b>13장</b> OBS 설정</li>
+<li><b>14장</b> 예배 당일 운영 가이드</li>
+<li><b>15장</b> 화면 사용법 (모니터 / 오버레이)</li>
+<li><b>16장</b> 설정 레퍼런스</li>
+<li><b>17장</b> 자막이 잘 인식되는 PPT 만드는 법</li>
+<li><b>18장</b> 문제 해결과 로그 읽는 법</li>
+<li><b>19장</b> 자주 묻는 질문 (FAQ)</li>
+<li class="p">PART V · 품질, 배포, 개발</li>
+<li><b>20장</b> 테스트: 26개 자동 테스트와 E2E 화면 검증</li>
+<li><b>21장</b> 개발 중 발견하고 고친 문제들</li>
+<li><b>22장</b> 검증 현황, 알려진 한계, 리허설 체크리스트</li>
+<li><b>23장</b> 빌드·배포·CI</li>
+<li><b>24장</b> 개발 가이드: 확장하는 법</li>
+<li><b>25장</b> 개선 아이디어 (제안, 미구현)</li>
+<li class="p">부록</li>
+<li><b>26장</b> 용어 사전 · 로그 메시지 사전 · 소스 전문 · 파일 목록</li>
+</ul>
+</section>
+
+<section>
+<h2>이 문서를 읽는 법</h2>
+<p>이 문서는 <b>TRAY CAPTION</b>을 처음 보는 사람부터 직접 고쳐 쓰려는 개발자까지 한 권으로 읽을 수 있도록 만든 총정리본입니다. 읽는 사람에 따라 아래 순서를 권합니다.</p>
+<table>
+<tr><th>읽는 사람</th><th>먼저 읽을 곳</th><th>목적</th></tr>
+<tr><td><b>방송 운영자 / 예배 담당</b></td><td>2장 → 14장 → 15장 → 16장 → 18장 → 19장</td><td>설치하고, 예배 당일 운영하고, 문제가 생기면 대응</td></tr>
+<tr><td><b>찬양 PPT 제작자</b></td><td>2장 → 3장(3-2절) → 17장</td><td>자막이 정확히 나오도록 PPT를 만드는 법</td></tr>
+<tr><td><b>IT 담당 / 설치 담당</b></td><td>12장 → 13장 → 11장 → 18장 → 23장</td><td>네트워크 연결, 설정, 보안, 장애 진단</td></tr>
+<tr><td><b>개발자</b></td><td>6장 → 7장 → 8장 → 9장 → 10장 → 24장 → 20장 → 21장 → 23장</td><td>구조 이해, 수정, 확장, 테스트, 배포</td></tr>
+</table>
+<h3>표기 규칙</h3>
+<ul>
+<li><code>이렇게 표시된 글자</code>: 파일 이름, 명령어, 설정 이름, 코드</li>
+<li>회색 배경의 코드 상자: 저장소의 <b>실제 소스</b>를 그대로 옮긴 것 (상자 위에 파일 경로와 함수 이름이 적혀 있음)</li>
+<li class="x"><span style="color:#2da44e;font-weight:700">초록 상자</span>: 확인된 사실 · <span style="color:#e5534b;font-weight:700">빨간 상자</span>: 주의/위험 · <span style="color:#16407a;font-weight:700">파란 상자</span>: 보충 설명</li>
+<li>"<b>검증됨</b>"은 자동 테스트 또는 실제 실행으로 확인한 것, "<b>미검증</b>"은 아직 확인하지 못한 것입니다. 이 문서는 확인하지 못한 것을 확인한 것처럼 쓰지 않습니다.</li>
+</ul>
+<div class="callout"><b>한 가지 먼저 알아 두세요.</b> 이 시스템은 개발 환경(Linux)에서 자동 테스트와 브라우저 화면 검증을 마쳤고, Windows 빌드는 GitHub Actions에서 통과했으며, PowerPoint 연동과 PC 1대 구성은 사용자 직접 테스트로 동작을 확인했습니다. <b>PC 2대(Tailscale) 실전 구성과 장시간 연속 운영은 아직 검증되지 않았습니다.</b> 자세한 내용은 22장을 보세요.</div>
+</section>

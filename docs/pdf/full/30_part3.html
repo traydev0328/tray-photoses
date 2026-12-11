@@ -1,0 +1,413 @@
+<section class="part"><div class="pn">PART III</div><h1>구조</h1><p>코드는 어떻게 나뉘어 있고 서로 어떻게 대화하는가</p></section>
+
+<section>
+<h2 class="ch">6. 전체 아키텍처와 파일 구성</h2>
+<h3>6-1. 설계 원칙</h3>
+<table>
+<tr><th>원칙</th><th>의미</th><th>코드에서의 모습</th></tr>
+<tr><td>방송이 최우선</td><td>어떤 오류가 나도 화면의 자막은 건드리지 않는다</td><td>freeze, 재연결, 예외를 삼키고 로그만 남기는 구조</td></tr>
+<tr><td>읽기 전용</td><td>PPT를 수정하지 않는다</td><td>COM 호출은 읽기(Text, Font.Size, Top, Left)만 사용</td></tr>
+<tr><td>얇은 에이전트, 단순한 서버</td><td>판단은 에이전트가, 서버는 상태 중계만</td><td>서버는 현재 상태 하나만 보관. 가사 규칙은 모두 에이전트에</td></tr>
+<tr><td>PowerPoint 없이 테스트 가능</td><td>COM이 Windows에만 있으므로 백엔드를 추상화</td><td><code>ComBackend</code>와 <code>PptxBackend</code>가 같은 인터페이스를 구현</td></tr>
+<tr><td>의존성 최소화</td><td>화면은 프레임워크 없이 순수 HTML/CSS/JS</td><td>overlay/monitor는 파일 하나씩, 외부 CDN 없음 (인터넷이 없어도 동작)</td></tr>
+</table>
+<h3>6-2. 계층 구조</h3>
+<div class="fig">
+<svg viewBox="0 0 900 330" xmlns="http://www.w3.org/2000/svg">
+ <g font-size="13" font-weight="700" text-anchor="middle">
+ <rect x="20" y="10" width="860" height="70" rx="10" fill="#fff6dd" stroke="#d3a63b"/><text x="450" y="32">표현 계층 (사람이 보는 것)</text>
+ <rect x="40" y="42" width="190" height="30" rx="6" fill="#fff" stroke="#789"/><text x="135" y="62" font-weight="400">overlay.html</text>
+ <rect x="250" y="42" width="190" height="30" rx="6" fill="#fff" stroke="#789"/><text x="345" y="62" font-weight="400">monitor.html</text>
+ <rect x="460" y="42" width="190" height="30" rx="6" fill="#fff" stroke="#789"/><text x="555" y="62" font-weight="400">에이전트 트레이 아이콘</text>
+ <rect x="670" y="42" width="190" height="30" rx="6" fill="#fff" stroke="#789"/><text x="765" y="62" font-weight="400">서버 트레이 아이콘</text>
+ <rect x="20" y="95" width="860" height="70" rx="10" fill="#f3eefa" stroke="#b7a1d6"/><text x="450" y="117">서비스 계층 (서버)</text>
+ <rect x="40" y="127" width="190" height="30" rx="6" fill="#fff" stroke="#85a"/><text x="135" y="147" font-weight="400">main.py (WS·API)</text>
+ <rect x="250" y="127" width="190" height="30" rx="6" fill="#fff" stroke="#85a"/><text x="345" y="147" font-weight="400">state.py (상태)</text>
+ <rect x="460" y="127" width="190" height="30" rx="6" fill="#fff" stroke="#85a"/><text x="555" y="147" font-weight="400">routes_static.py</text>
+ <rect x="670" y="127" width="190" height="30" rx="6" fill="#fff" stroke="#85a"/><text x="765" y="147" font-weight="400">server_settings.py</text>
+ <rect x="20" y="180" width="860" height="70" rx="10" fill="#dff0e0" stroke="#5a8"/><text x="450" y="202">전송 계층 (에이전트)</text>
+ <rect x="40" y="212" width="250" height="30" rx="6" fill="#fff" stroke="#5a8"/><text x="165" y="232" font-weight="400">ws_client.py (재연결·하트비트)</text>
+ <rect x="310" y="212" width="250" height="30" rx="6" fill="#fff" stroke="#5a8"/><text x="435" y="232" font-weight="400">main.py (AgentApp 조립)</text>
+ <rect x="580" y="212" width="280" height="30" rx="6" fill="#fff" stroke="#5a8"/><text x="720" y="232" font-weight="400">agent_settings.py (설정·로그)</text>
+ <rect x="20" y="265" width="860" height="60" rx="10" fill="#e8f1ff" stroke="#68a"/><text x="450" y="287">도메인 계층 (PowerPoint 읽기)</text>
+ <rect x="40" y="295" width="250" height="26" rx="6" fill="#fff" stroke="#68a"/><text x="165" y="313" font-weight="400">ppt_watcher.py (감시·백엔드)</text>
+ <rect x="310" y="295" width="250" height="26" rx="6" fill="#fff" stroke="#68a"/><text x="435" y="313" font-weight="400">text_extractor.py (규칙)</text>
+ <rect x="580" y="295" width="280" height="26" rx="6" fill="#fff" stroke="#68a"/><text x="720" y="313" font-weight="400">cache.py (이전/현재/다음)</text>
+ </g>
+</svg>
+{{cap 계층 구조: 위로 갈수록 사람에게 가깝고 아래로 갈수록 PowerPoint에 가깝다}}</div>
+<h3>6-3. 파일 목록</h3>
+{{fig 34_term_tree.png|저장소 파일 목록 (git ls-files 실제 출력)}}
+<h4>에이전트 (강단 PC)</h4>
+<table class="small">
+<tr><th>파일</th><th>줄</th><th>역할</th></tr>
+<tr><td><code>main.py</code></td><td>106</td><td>진입점. <code>AgentApp</code>이 감시자·WS 클라이언트·트레이를 조립. <code>--demo</code>, <code>--no-tray</code>, <code>--server</code> 옵션</td></tr>
+<tr><td><code>ppt_watcher.py</code></td><td>283</td><td>백엔드 2종(<code>ComBackend</code>, <code>PptxBackend</code>)과 감시 스레드 <code>PptWatcher</code></td></tr>
+<tr><td><code>text_extractor.py</code></td><td>52</td><td>폰트 80% 규칙, 줄바꿈 정리, 수동 지정 조회</td></tr>
+<tr><td><code>cache.py</code></td><td>38</td><td>이전/현재/다음 슬라이드 텍스트 캐시</td></tr>
+<tr><td><code>ws_client.py</code></td><td>130</td><td>서버 전송, 하트비트, 지수 백오프 재연결, 재연결 요청 수신</td></tr>
+<tr><td><code>tray_icon.py</code> / <code>icon_image.py</code></td><td>51 / 13</td><td>트레이 아이콘·메뉴 / 아이콘 그림(초록·회색·빨강)</td></tr>
+<tr><td><code>agent_settings.py</code></td><td>44</td><td>config.json 로드(기본값과 병합), 로그 파일 설정</td></tr>
+<tr><td><code>config.json</code></td><td>-</td><td>사용자가 편집하는 설정</td></tr>
+</table>
+<h4>서버 (방송 PC)</h4>
+<table class="small">
+<tr><th>파일</th><th>줄</th><th>역할</th></tr>
+<tr><td><code>main.py</code></td><td>247</td><td>aiohttp 앱: <code>/agent</code>, <code>/client</code> WebSocket, <code>/state</code>, <code>/override/*</code>, 감시 루프(watchdog)</td></tr>
+<tr><td><code>state.py</code></td><td>90</td><td><code>CaptionState</code>: 현재 가사, 연결, 통계, 타임아웃 판정</td></tr>
+<tr><td><code>routes_static.py</code></td><td>19</td><td><code>/overlay</code>, <code>/monitor</code> 페이지 제공 (캐시 금지 헤더)</td></tr>
+<tr><td><code>tray.py</code></td><td>47</td><td>Windows 트레이 아이콘 (연결 상태에 따라 색 변경)</td></tr>
+<tr><td><code>server_settings.py</code></td><td>37</td><td>설정 로드, PyInstaller 환경에서의 경로 처리</td></tr>
+<tr><td><code>static/overlay.html</code></td><td>91</td><td>OBS용 투명 자막 페이지</td></tr>
+<tr><td><code>static/monitor.html</code></td><td>154</td><td>운영자 모니터 페이지</td></tr>
+</table>
+<h3>6-4. 에이전트 내부 흐름</h3>
+<div class="fig">
+<svg viewBox="0 0 900 200" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="a3" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#456"/></marker></defs>
+ <rect x="10" y="70" width="140" height="60" rx="8" fill="#fff" stroke="#789"/><text x="80" y="97" text-anchor="middle" font-weight="700">PowerPoint</text><text x="80" y="115" text-anchor="middle" font-size="11">COM + 이벤트</text>
+ <rect x="190" y="70" width="150" height="60" rx="8" fill="#e8f1ff" stroke="#68a"/><text x="265" y="94" text-anchor="middle" font-weight="700">ppt_watcher</text><text x="265" y="112" text-anchor="middle" font-size="11">이벤트+0.2초 폴링</text>
+ <rect x="380" y="20" width="150" height="60" rx="8" fill="#e8f1ff" stroke="#68a"/><text x="455" y="45" text-anchor="middle" font-weight="700">text_extractor</text><text x="455" y="63" text-anchor="middle" font-size="11">폰트 80% 규칙</text>
+ <rect x="380" y="120" width="150" height="60" rx="8" fill="#e8f1ff" stroke="#68a"/><text x="455" y="145" text-anchor="middle" font-weight="700">cache</text><text x="455" y="163" text-anchor="middle" font-size="11">이전/현재/다음</text>
+ <rect x="570" y="70" width="150" height="60" rx="8" fill="#dff0e0" stroke="#5a8"/><text x="645" y="94" text-anchor="middle" font-weight="700">ws_client</text><text x="645" y="112" text-anchor="middle" font-size="11">하트비트·재연결</text>
+ <rect x="760" y="70" width="130" height="60" rx="8" fill="#f3eefa" stroke="#85a"/><text x="825" y="104" text-anchor="middle" font-weight="700">서버</text>
+ <g stroke="#456" stroke-width="2" marker-end="url(#a3)"><line x1="150" y1="100" x2="188" y2="100"/><line x1="340" y1="90" x2="378" y2="55"/><line x1="340" y1="110" x2="378" y2="145"/><line x1="530" y1="55" x2="568" y2="90"/><line x1="530" y1="145" x2="568" y2="110"/><line x1="720" y1="100" x2="758" y2="100"/></g>
+ <text x="450" y="195" text-anchor="middle" font-size="11" fill="#567">+ tray_icon(상태 표시) · config.json(설정) · logs/(로그)</text>
+</svg>
+{{cap 에이전트 내부 처리 흐름}}</div>
+<h3>6-5. 스레드 구성</h3>
+<p>에이전트는 세 개의 스레드로 돌아갑니다. COM 객체는 만든 스레드에서만 써야 하므로 PowerPoint 접근은 <b>감시 스레드 하나</b>에 몰아 두었습니다.</p>
+<table>
+<tr><th>스레드</th><th>하는 일</th><th>왜 분리했나</th></tr>
+<tr><td>메인 스레드</td><td>트레이 아이콘 실행 (pystray 이벤트 루프)</td><td>트레이는 메인 스레드에서 돌아야 함</td></tr>
+<tr><td><code>ppt-watcher</code></td><td>COM 연결, 메시지 펌프, 폴링, 추출</td><td>COM 호출이 느려져도 트레이/통신에 영향이 없게. COM 객체를 한 스레드에서만 사용</td></tr>
+<tr><td><code>ws-client</code></td><td>asyncio 이벤트 루프, 하트비트, 재연결</td><td>네트워크 대기가 PowerPoint 감시를 막지 않게</td></tr>
+</table>
+<p>감시 스레드가 만든 결과(스냅샷)는 <code>ws.send_update</code>라는 <b>스레드 안전 함수</b>를 통해 WebSocket 스레드로 넘어갑니다. 이 함수는 내부에서 <code>asyncio.run_coroutine_threadsafe</code>를 사용합니다.</p>
+</section>
+
+<section>
+<h2 class="ch">7. 에이전트(강단 PC) 모듈 상세</h2>
+<h3>7-1. 진입점과 조립: main.py</h3>
+<p><code>AgentApp</code>은 부품을 연결하는 접착제입니다. 감시자가 만든 스냅샷을 WebSocket 클라이언트에 넘기고, 두 부품의 상태를 합쳐 트레이 색을 정합니다.</p>
+{{src tray-caption-agent/main.py AgentApp}}
+<table>
+<tr><th>실행 옵션</th><th>설명</th></tr>
+<tr><td>(없음)</td><td>실제 PowerPoint(COM)를 감시하고 트레이 아이콘을 띄움. 정상 사용 모드</td></tr>
+<tr><td><code>--no-tray</code></td><td>트레이 없이 콘솔(터미널)에서 실행. 로그가 화면에 출력되어 디버깅에 유용</td></tr>
+<tr><td><code>--demo 파일.pptx</code></td><td>PowerPoint 대신 pptx 파일을 읽어 슬라이드쇼를 흉내 냄 (테스트/시연용)</td></tr>
+<tr><td><code>--interval 초</code></td><td><code>--demo</code> 에서 슬라이드를 자동으로 넘기는 간격 (기본 3초)</td></tr>
+<tr><td><code>--server URL</code></td><td><code>config.json</code>의 <code>server_url</code>을 이번 실행에서만 덮어씀</td></tr>
+</table>
+<p>실제로 데모 모드를 돌릴 때 나오는 로그입니다. 슬라이드가 1.5초마다 넘어가면서 각 슬라이드의 가사가 서버로 전송되는 것을 볼 수 있습니다.</p>
+{{fig 33_term_agent_log.png|에이전트 데모 모드의 실제 로그 (슬라이드 번호와 전송된 가사)}}
+
+<h3>7-2. PowerPoint 백엔드: ppt_watcher.py</h3>
+<p>PowerPoint를 읽는 방법이 <b>백엔드</b>라는 이름으로 추상화되어 있습니다. 감시자(<code>PptWatcher</code>)는 백엔드가 아래 메서드를 가지고 있다는 것만 알면 됩니다.</p>
+<table>
+<tr><th>메서드</th><th>의미</th></tr>
+<tr><td><code>connect() / close()</code></td><td>접속 / 해제</td></tr>
+<tr><td><code>presentation_name()</code></td><td>슬라이드쇼 중인 파일 이름</td></tr>
+<tr><td><code>slide_count()</code></td><td>전체 슬라이드 수</td></tr>
+<tr><td><code>slideshow_position()</code></td><td>슬라이드쇼 중이 아니면 <code>None</code>, 아니면 현재 슬라이드 번호(1부터)</td></tr>
+<tr><td><code>slide_shapes(i)</code></td><td>i번 슬라이드의 텍스트 상자 목록(글자, 폰트 크기, 위치)</td></tr>
+<tr><td><code>is_hidden(i)</code></td><td>i번 슬라이드가 숨김인지</td></tr>
+<tr><td><code>pump()</code></td><td>COM 메시지를 처리 (이벤트 수신에 필요)</td></tr>
+<tr><td><code>set_event_callback(cb)</code></td><td>이벤트가 오면 부를 함수 등록</td></tr>
+</table>
+<p>실제 구현은 두 가지입니다. 하나는 Windows의 진짜 PowerPoint를 읽는 <code>ComBackend</code>, 다른 하나는 .pptx 파일을 읽어 슬라이드쇼를 흉내 내는 <code>PptxBackend</code>입니다. 후자 덕분에 PowerPoint가 없는 Linux에서도 전체 흐름을 자동 테스트할 수 있었습니다.</p>
+{{src tray-caption-agent/ppt_watcher.py ComBackend.slideshow_position}}
+<p>슬라이드쇼 창이 없으면 <code>None</code>을, 있으면 <code>View.Slide.SlideIndex</code>를 돌려줍니다. <code>SlideIndex</code>는 숨김 슬라이드를 포함한 <b>원래 슬라이드 번호</b>입니다. (슬라이드쇼 안에서의 순번인 <code>CurrentShowPosition</code>과 다릅니다. 슬라이드 번호가 PPT 편집 화면의 번호와 같아야 <code>manual_overrides</code>를 쓰기 쉬우므로 <code>SlideIndex</code>를 선택했습니다.)</p>
+{{src tray-caption-agent/ppt_watcher.py ComBackend._collect}}
+<p>도형을 읽는 부분입니다. 여러 가지 방어가 들어 있습니다.</p>
+<ul>
+<li><code>Visible</code>이 꺼진 도형은 건너뜁니다 (숨겨 둔 글자가 방송에 나가지 않게).</li>
+<li>그룹 도형(<code>Type == 6</code>)은 안쪽을 재귀적으로 읽습니다.</li>
+<li>글자가 없는 도형은 건너뜁니다.</li>
+<li>한 상자 안의 글자 크기는 모든 "런(run, 같은 서식이 이어지는 글자 조각)"의 최대값을 씁니다.</li>
+<li>도형 하나를 읽다가 예외가 나도 <b>그 도형만 건너뛰고</b> 로그를 남긴 뒤 계속합니다. 한 도형 때문에 슬라이드 전체가 실패하지 않게 하기 위함입니다.</li>
+</ul>
+{{src tray-caption-agent/ppt_watcher.py PptxBackend}}
+<p>이 <code>PptxBackend</code>는 <code>--demo</code> 모드와 모든 자동 테스트가 사용합니다. <code>goto(n)</code>으로 슬라이드쇼 위치를 바꾸고 이벤트 콜백을 호출해, "누군가 슬라이드를 넘겼다"를 재현합니다.</p>
+
+<h3>7-3. 감시 스레드: PptWatcher</h3>
+<p>3장에서 본 <code>run</code>과 <code>_tick</code>이 핵심입니다. 여기서는 나머지 구성을 설명합니다.</p>
+{{src tray-caption-agent/ppt_watcher.py PptWatcher._build_cache}}
+<p><code>_build_cache</code>는 슬라이드쇼가 시작되거나 프레젠테이션이 바뀔 때 호출됩니다. 추출 함수는 "수동 지정이 있으면 그것을, 없으면 80% 규칙의 결과"를 돌려주도록 만들어져 있습니다. 즉 <code>manual_overrides</code>는 캐시 안쪽에서 적용되므로 <b>이전/다음 가사 미리보기에도 같이 반영</b>됩니다.</p>
+<table>
+<tr><th>상황</th><th>감시자의 반응</th></tr>
+<tr><td>연결 직후</td><td>상태 <code>no_slideshow</code>로 시작</td></tr>
+<tr><td>슬라이드쇼 아님 감지</td><td>상태를 <code>no_slideshow</code>로, 캐시 비움, 마지막 키 초기화(슬라이드쇼를 다시 시작하면 같은 슬라이드라도 새로 전송)</td></tr>
+<tr><td>슬라이드쇼 중 예외</td><td>로그에 스택 트레이스 기록 → 백엔드 닫기 → 상태 <code>error</code> → 재시도 주기만큼 대기 후 재연결</td></tr>
+<tr><td>종료 신호(<code>stop()</code>)</td><td>대기 중인 이벤트를 깨워 즉시 종료하고 백엔드를 닫음</td></tr>
+</table>
+
+<h3>7-4. WebSocket 클라이언트: ws_client.py</h3>
+<p>서버와의 통신은 <code>websockets</code> 라이브러리의 asyncio 클라이언트로 구현했습니다. 이 모듈이 맡는 일은 네 가지입니다.</p>
+<ol>
+<li><b>연결 유지</b>: 끊기면 지수 백오프(1, 2, 4, 8, 15초)로 다시 접속</li>
+<li><b>하트비트</b>: 1초마다 <code>heartbeat</code> 메시지 전송 (서버가 "살아 있음"을 알 수 있게)</li>
+<li><b>상태 재전송</b>: 재연결 직후 마지막 슬라이드 상태를 새 타임스탬프로 다시 전송</li>
+<li><b>서버 명령 수신</b>: 서버가 <code>reconnect</code>를 보내면 연결을 닫고 0.2초 뒤 즉시 재접속</li>
+</ol>
+{{src tray-caption-agent/ws_client.py WsClient._main}}
+{{src tray-caption-agent/ws_client.py WsClient.stop}}
+<div class="callout"><b>스레드 간 호출</b>: <code>send_update</code>는 감시 스레드에서, <code>force_reconnect</code>와 <code>stop</code>은 트레이(메인) 스레드에서 호출됩니다. 모두 <code>asyncio.run_coroutine_threadsafe</code>로 WebSocket 스레드의 이벤트 루프에 일을 맡기는 방식이라 스레드 충돌이 없습니다.</div>
+{{src tray-caption-agent/ws_client.py WsClient.send_update}}
+<p>이 클래스의 재연결 로직은 자동 테스트 두 개로 검증됩니다. 서버를 강제로 끄고 같은 포트로 다시 켰을 때 에이전트가 자동으로 붙고 현재 슬라이드를 재전송하는지(<code>test_server_down_freeze_and_recovery</code>), 그리고 <code>stop()</code>이 소켓을 실제로 닫는지(<code>test_client_stop_closes_connection</code>)입니다.</p>
+
+<h3>7-5. 설정과 로그: agent_settings.py</h3>
+{{file tray-caption-agent/agent_settings.py}}
+<ul>
+<li>설정은 <b>기본값 위에 <code>config.json</code>을 덮어쓰는</b> 방식입니다. 설정 파일에 일부 항목만 있어도 나머지는 기본값이 쓰입니다.</li>
+<li>PyInstaller로 만든 exe에서는 <b>exe가 있는 폴더</b>의 <code>config.json</code>과 <code>logs/</code>를 사용합니다 (<code>sys.frozen</code> 검사).</li>
+<li>로그는 <code>logs/agent.log</code>에 기록되고, 1MB씩 최대 4개 파일(현재 + 백업 3개)까지 돌아가며 보관되어 디스크가 계속 차지 않습니다.</li>
+<li>exe가 <code>--windowed</code>(콘솔 없음)로 빌드되면 <code>sys.stderr</code>가 없으므로 콘솔 핸들러는 만들지 않습니다.</li>
+</ul>
+
+<h3>7-6. 트레이 아이콘: tray_icon.py</h3>
+{{file tray-caption-agent/tray_icon.py}}
+<p>0.5초마다 <code>AgentApp.status()</code>를 확인해 색과 툴팁을 갱신합니다. 우클릭 메뉴는 상태 줄(읽기 전용), 서버 재연결, 설정 파일 열기, 로그 폴더 열기, 종료로 구성됩니다.</p>
+</section>
+
+<section>
+<h2 class="ch">8. 서버(방송 PC) 모듈 상세</h2>
+<h3>8-1. 한 포트, 네 가지 일</h3>
+<p>서버는 <b>하나의 포트(기본 8765)</b>에서 다음을 모두 처리합니다. 별도 웹서버가 필요 없습니다.</p>
+<table>
+<tr><th>경로</th><th>종류</th><th>대상</th><th>처리 함수</th></tr>
+<tr><td><code>/agent</code></td><td>WebSocket</td><td>강단 에이전트</td><td><code>agent_ws</code></td></tr>
+<tr><td><code>/client</code></td><td>WebSocket</td><td>overlay, monitor</td><td><code>client_ws</code></td></tr>
+<tr><td><code>/overlay</code>, <code>/monitor</code></td><td>HTTP GET</td><td>브라우저</td><td><code>routes_static.setup_static</code></td></tr>
+<tr><td><code>/state</code></td><td>HTTP GET</td><td>진단/스크립트</td><td><code>get_state</code></td></tr>
+<tr><td><code>/override/text</code>, <code>/override/hide</code>, <code>/override/reconnect</code></td><td>HTTP POST</td><td>모니터 버튼 / 스크립트</td><td><code>override_*</code></td></tr>
+</table>
+<h3>8-2. 에이전트 수신: agent_ws</h3>
+{{src tray-caption-server/main.py agent_ws}}
+<ol>
+<li>설정에 <code>auth_token</code>이 있으면 접속 주소의 <code>?token=</code> 값을 비교해 틀리면 401로 거절합니다.</li>
+<li>WebSocket을 열고(<code>heartbeat=20</code>: 서버가 20초마다 ping을 보내 죽은 연결을 정리), 에이전트를 "연결됨"으로 표시하고 모든 브라우저에 알립니다.</li>
+<li>메시지를 받을 때마다 <code>mark_agent_alive()</code>로 마지막 수신 시각을 갱신합니다. 잘못된 JSON은 경고만 남기고 무시합니다.</li>
+<li><code>slide_update</code>이면 상태를 갱신하고 즉시 브로드캐스트합니다.</li>
+<li>연결이 닫히면 <code>finally</code>에서 에이전트 목록에서 빼고, 남은 에이전트가 없으면 "끊김"(freeze)으로 표시합니다.</li>
+</ol>
+<h3>8-3. 브라우저 중계: client_ws와 broadcast</h3>
+{{src tray-caption-server/main.py client_ws}}
+{{src tray-caption-server/main.py Hub}}
+<p>브라우저가 접속하면 <b>즉시 현재 상태를 한 번 보내 줍니다</b>. 그래서 OBS가 나중에 켜지거나 페이지를 새로고침해도 빈 화면이 아니라 마지막 자막이 바로 나옵니다. 브로드캐스트 중 전송에 실패한 소켓은 목록에서 제거합니다.</p>
+<h3>8-4. 감시 루프: watchdog</h3>
+{{src tray-caption-server/main.py watchdog}}
+<p>1초 간격(타임아웃의 1/3과 1초 중 작은 값)으로 두 가지를 합니다.</p>
+<ul>
+<li>하트비트 타임아웃 검사: 5초 동안 에이전트로부터 아무 메시지가 없으면 <code>connected=false</code></li>
+<li>브라우저가 연결되어 있으면 상태를 방송: 그래서 모니터의 "초당 수신율"이나 "연결됨/끊김"이 주기적으로 갱신됩니다.</li>
+</ul>
+<div class="warn"><b>개발 중 발견한 버그</b>: 처음에는 워치독 주기가 1초로 고정이었습니다. 테스트에서 타임아웃을 1초로 줄이자 하트비트로 복귀한 직후 다시 끊김으로 판정되는 문제가 있었습니다. 운영 값(5초)에서는 드러나지 않지만, 워치독 주기를 타임아웃에 비례하도록 고쳤습니다 (21장).</div>
+<h3>8-5. 수동 조작 API</h3>
+{{src tray-caption-server/main.py guard}}
+{{src tray-caption-server/main.py override_text}}
+{{src tray-caption-server/main.py override_hide}}
+{{src tray-caption-server/main.py override_reconnect}}
+<table>
+<tr><th>API</th><th>동작</th><th>잘못 쓰면</th></tr>
+<tr><td><code>POST /override/text</code></td><td><code>{"text": "..."}</code> 를 자막으로 송출. 빈 문자열/공백이면 수동 교체 해제</td><td>JSON이 아니거나 <code>text</code>가 문자열이 아니면 400</td></tr>
+<tr><td><code>POST /override/hide</code></td><td><code>{"hidden": true/false}</code> 로 지정, 본문이 없으면 토글</td><td>-</td></tr>
+<tr><td><code>POST /override/reconnect</code></td><td>에이전트에게 <code>reconnect</code>, 브라우저에게 <code>reload_ws</code> 전송</td><td>-</td></tr>
+</table>
+<p>세 API는 모두 <code>guard</code>를 먼저 통과해야 합니다. 기본 설정에서는 <b>방송 PC 본인(127.0.0.1, ::1)</b>에서 온 요청만 허용하고 그 밖에는 403입니다. Tailscale에 접속된 다른 기기가 자막을 바꾸지 못하게 하는 안전장치입니다.</p>
+{{fig 31_term_api.png|API를 직접 호출한 실제 응답 (/state, override/text, override/hide, override/reconnect)}}
+<h3>8-6. 서버 실행 방식</h3>
+{{src tray-caption-server/main.py main}}
+<ul>
+<li>Windows에서는 웹 서버를 <b>별도 스레드</b>로 돌리고 메인 스레드는 트레이 아이콘을 실행합니다.</li>
+<li>Windows가 아니거나 <code>--no-tray</code>이면 콘솔에서 웹 서버만 실행합니다(개발/테스트용).</li>
+<li>종료 시 열린 WebSocket을 <code>on_shutdown</code>에서 닫아 빠르게 종료합니다. (이전에 <code>on_cleanup</code>에 있어서 종료가 오래 걸리던 문제를 고쳤습니다. 21장 참조)</li>
+</ul>
+{{fig 32_term_server_log.png|서버의 실제 로그: 에이전트 접속, 슬라이드 수신, 수동 조작, 에이전트 끊김}}
+<h3>8-7. 서버 트레이 아이콘: tray.py</h3>
+<p>방송 PC의 트레이 아이콘은 에이전트 연결 상태를 색으로 보여줍니다 (초록: 연결됨, 회색: 대기/끊김). 우클릭 메뉴에는 "모니터 열기"(기본 동작), "오버레이 열기", "로그 폴더 열기", "종료"가 있습니다. 이 부분은 Windows 전용이라 Linux 자동 테스트 범위에 포함되지 않았습니다(미검증 영역).</p>
+</section>
+
+<section>
+<h2 class="ch">9. 화면(overlay / monitor) 상세</h2>
+<p>두 화면은 프레임워크 없이 <b>HTML 파일 하나</b>씩으로 만들었습니다. 빌드 과정도, 인터넷 연결도 필요 없습니다. (모든 CSS/JS가 파일 안에 있고 외부 CDN을 쓰지 않습니다.)</p>
+<h3>9-1. overlay.html: 방송에 나가는 자막</h3>
+<h4>디자인 규격</h4>
+<table>
+<tr><th>항목</th><th>값</th><th>이유</th></tr>
+<tr><td>기준 해상도</td><td>1920×1080, 모든 크기를 <code>vw</code>/<code>vh</code> 단위로</td><td>OBS 소스 크기가 달라도 비율이 유지됨</td></tr>
+<tr><td>바 배경</td><td><code>rgba(0,0,0,0.6)</code> 반투명 검정</td><td>어떤 영상 위에서도 글자가 읽힘</td></tr>
+<tr><td>글자</td><td>흰색, 굵게(800), 크기 3.4vw (1920px 기준 약 65px), 그림자</td><td>멀리서 봐도 읽힘</td></tr>
+<tr><td>위치</td><td>화면 하단에서 4.6vh 위, 가로 전체, 최소 높이 12vh</td><td>안전 영역(Safe area) 확보</td></tr>
+<tr><td>줄 수 자동 축소</td><td>3줄 이상 2.7vw, 5줄 이상 2.2vw</td><td>줄이 많아도 화면 밖으로 넘치지 않게</td></tr>
+<tr><td>줄바꿈</td><td><code>white-space: pre-line</code>, <code>word-break: keep-all</code></td><td>PPT의 줄바꿈 유지, 한글 단어가 중간에서 끊기지 않게</td></tr>
+<tr><td>전환</td><td>글자 0.3초, 바 0.35초 페이드</td><td>부드러운 전환 (지시서: 0.3~0.4초)</td></tr>
+<tr><td>배경</td><td><code>transparent</code></td><td>OBS 브라우저 소스가 투명하게 합성</td></tr>
+</table>
+{{file tray-caption-server/static/overlay.html 1 31}}
+<p>배경이 투명한지 확인하려고 오버레이 페이지만 단독으로 알파 채널과 함께 캡처한 뒤 체크무늬 배경 위에 합성했습니다. 반투명 검은 바와 글자만 있고 나머지는 완전히 비어 있는 것을 볼 수 있습니다.</p>
+{{fig 56_overlay_transparent_checker.png|투명 배경 증명: 체크무늬가 바깥에서 그대로 보이고, 반투명 바만 영상을 가린다}}
+<h4>동작 로직</h4>
+{{file tray-caption-server/static/overlay.html 33 91}}
+<ul>
+<li><b>freeze</b>: <code>ws.onclose</code>에서 화면을 건드리지 않고 재연결만 예약합니다 (1초 → 2초 → 3초 상한).</li>
+<li><b>전환 중 연속 업데이트</b>: 새 텍스트가 오면 <code>clearTimeout(timer)</code>로 대기 중인 전환을 취소하고 가장 최신 값만 반영합니다.</li>
+<li><b>같은 텍스트 중복 무시</b>: <code>if (t === shown) return</code> 으로 불필요한 깜빡임을 막습니다.</li>
+<li><b>빈 텍스트</b>: 바까지 숨깁니다 (빈 자막 바가 남지 않음).</li>
+<li><b><code>reload_ws</code> 수신</b>: 소켓을 닫아 재연결을 유도합니다. 모니터의 "강제 재연결"이 이 신호를 보냅니다.</li>
+<li><b>미리보기 모드</b>: 주소에 <code>?bg=1</code>을 붙이면 어두운 그라데이션 배경이 깔립니다. 브라우저로 볼 때 흰 글자가 안 보이는 문제를 피하기 위한 기능이며 OBS에는 붙이지 않습니다.</li>
+</ul>
+{{fig 57_overlay_preview_bg1.png|<code>?bg=1</code> 미리보기 모드: 브라우저에서 자막을 점검할 때 사용}}
+<h4>줄 수별 자동 크기 조정</h4>
+<p>가사가 1줄일 때부터 5줄, 아주 긴 한 줄일 때까지 같은 오버레이가 어떻게 반응하는지 실제로 확인했습니다.</p>
+{{fig2 51_overlay_1line.png|1줄|08_overlay_manual_text.png|2줄 (수동 텍스트 입력 예)}}
+{{fig2 51_overlay_3line.png|3줄: 글자가 2.7vw로 줄어듦|12_overlay_4lines.png|4줄}}
+{{fig2 51_overlay_5line.png|5줄 이상: 2.2vw|51_overlay_9line.png|아주 긴 한 줄: 화면 폭에서 자동 줄바꿈}}
+<h4>어떤 영상 위에서도 읽히는가</h4>
+<p>카메라 영상의 밝기에 따라 가독성이 달라질 수 있어 어두운 배경, 밝은 배경, 진한 파란 배경 위에서 모두 확인했습니다. 반투명 검은 바 덕분에 세 경우 모두 흰 글자가 선명합니다.</p>
+{{fig3 05_overlay_slide3.png|어두운 영상|52_overlay_bg_light.png|밝은 영상 (흰 배경)|52_overlay_bg_blue.png|파란 영상}}
+
+<h3>9-2. monitor.html: 운영자 진단 화면</h3>
+<p>모니터는 <b>방송에 나가지 않는</b> 운영자 전용 화면입니다. 어두운 방송 부스에서 눈이 편하도록 다크 톤으로 만들었고, 같은 <code>/client</code> WebSocket으로 오버레이와 똑같은 상태를 받습니다.</p>
+{{fig 63_monitor_crop_controls.png|수동 조작 영역: 숨기기 토글 / 강제 재연결 / 텍스트 교체 입력창}}
+<table>
+<tr><th>영역</th><th>표시 내용</th><th>데이터 출처</th></tr>
+<tr><td>상단 오른쪽 점 2개</td><td>서버 연결 / 강단 에이전트 연결</td><td>모니터 자신의 WebSocket / <code>state.connected</code></td></tr>
+<tr><td>"지금 방송에 나가는 자막"</td><td>현재 송출 텍스트, 슬라이드 번호, 배지(FREEZE / 강제 숨김 / 수동 텍스트)</td><td><code>state.current</code>, <code>slide_index</code> 등</td></tr>
+<tr><td>다음(예상) / 이전 가사</td><td>미리보기 두 줄씩</td><td><code>state.next</code>, <code>state.prev</code></td></tr>
+<tr><td>데이터 패킷 상태</td><td>마지막 수신 시각, 지연시간(ms), 누적 패킷 수, 초당 수신율(5초)</td><td><code>last_received</code>, <code>latency_ms</code>, <code>packets_total</code>, <code>rate_per_sec</code></td></tr>
+<tr><td>수동 조작</td><td>자막 강제 숨기기/보이기, 강제 재연결, 텍스트 교체 전송</td><td>각각 <code>/override/*</code> 호출</td></tr>
+</table>
+{{fig 61_monitor_crop_live.png|"지금 방송에 나가는 자막" 카드와 다음/이전 가사 미리보기}}
+{{fig2 62_monitor_crop_packets.png|데이터 패킷 상태 카드|60_monitor_crop_header.png|상단 상태 표시줄}}
+{{file tray-caption-server/static/monitor.html 100 154}}
+<h4>반응형: 좁은 화면(모바일)</h4>
+<p>폭이 900px 이하이면 2열 배치가 1열로 바뀝니다. 방송 부스에서 태블릿이나 휴대폰으로 상태만 확인해도 쓸 수 있습니다. (단, 수동 조작 API는 기본 설정에서 방송 PC 본인만 호출할 수 있어, 다른 기기의 버튼은 403을 받습니다. 16장의 <code>allow_remote_override</code> 참조)</p>
+{{fig 64_monitor_mobile.png|390px 폭(휴대폰) 화면: 카드가 세로로 쌓임}}
+</section>
+
+<section>
+<h2 class="ch">10. 통신 프로토콜과 API 레퍼런스</h2>
+<h3>10-1. 메시지 흐름 한눈에</h3>
+<div class="fig">
+<svg viewBox="0 0 900 250" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="p1" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0,0 L9,3.5 L0,7 z" fill="#345"/></marker></defs>
+ <g font-weight="700" font-size="13" text-anchor="middle">
+ <rect x="20" y="85" width="150" height="70" rx="10" fill="#dff0e0" stroke="#5a8"/><text x="95" y="125">에이전트</text>
+ <rect x="375" y="85" width="150" height="70" rx="10" fill="#f3eefa" stroke="#85a"/><text x="450" y="125">서버</text>
+ <rect x="730" y="20" width="150" height="60" rx="10" fill="#fff" stroke="#789"/><text x="805" y="55">overlay</text>
+ <rect x="730" y="160" width="150" height="60" rx="10" fill="#fff" stroke="#789"/><text x="805" y="195">monitor</text></g>
+ <g stroke="#345" stroke-width="1.6" fill="none" marker-end="url(#p1)">
+  <line x1="170" y1="105" x2="373" y2="105"/><line x1="373" y1="135" x2="172" y2="135"/>
+  <line x1="525" y1="100" x2="728" y2="55"/><line x1="525" y1="140" x2="728" y2="185"/>
+  <path d="M728,205 C640,250 560,250 527,150"/>
+ </g>
+ <g font-size="11" fill="#234"><text x="270" y="97" text-anchor="middle">slide_update / heartbeat</text><text x="270" y="152" text-anchor="middle">reconnect (요청 시)</text>
+ <text x="620" y="62" text-anchor="middle">state / reload_ws</text><text x="620" y="178" text-anchor="middle">state / reload_ws</text><text x="600" y="243" text-anchor="middle">POST /override/* (모니터 버튼)</text></g>
+</svg>
+{{cap 프로토콜 한눈에 보기}}</div>
+<h3>10-2. 에이전트 → 서버</h3>
+<h4>slide_update</h4>
+<pre>{
+  "type": "slide_update",
+  "current": "주의 은혜 이곳에 가득해\n우린 서네 주님과 함께",
+  "prev": "",
+  "next": "이 땅 위에 주의 나라가\n임하길 우리 기도하네",
+  "slide_index": 1,
+  "presentation": "찬양_샘플.pptx",
+  "timestamp": "2026-12-11T21:30:00.123+09:00"
+}</pre>
+<table>
+<tr><th>필드</th><th>타입</th><th>설명</th></tr>
+<tr><td><code>type</code></td><td>문자열</td><td>항상 <code>"slide_update"</code></td></tr>
+<tr><td><code>current</code></td><td>문자열</td><td>현재 슬라이드의 가사 (줄은 <code>\n</code>). 비어 있을 수 있음</td></tr>
+<tr><td><code>prev</code>, <code>next</code></td><td>문자열</td><td>이전/다음 슬라이드의 가사 (없으면 빈 문자열)</td></tr>
+<tr><td><code>slide_index</code></td><td>정수</td><td>PPT 슬라이드 번호(1부터)</td></tr>
+<tr><td><code>presentation</code></td><td>문자열</td><td>PPT 파일 이름 (서버는 현재 저장하지 않음)</td></tr>
+<tr><td><code>timestamp</code></td><td>ISO 8601</td><td>보낸 시각 (시간대 포함, 밀리초). 서버가 지연시간 계산에 사용</td></tr>
+</table>
+<h4>heartbeat</h4>
+<pre>{ "type": "heartbeat", "timestamp": "2026-12-11T21:30:01.000+09:00" }</pre>
+<p>1초마다 전송합니다. 서버는 이 메시지를 받으면 "에이전트가 살아 있다"고 판단합니다. 패킷 통계에는 포함하지 않습니다.</p>
+<h3>10-3. 서버 → 에이전트</h3>
+<pre>{ "type": "reconnect" }</pre>
+<p>모니터의 "강제 재연결" 버튼이나 <code>POST /override/reconnect</code>가 보냅니다. 에이전트는 연결을 닫고 약 0.2초 뒤 다시 접속하며, 접속 직후 현재 상태를 재전송합니다.</p>
+<h3>10-4. 서버 → 브라우저</h3>
+<pre>{
+  "type": "state",
+  "current": "표시할 자막(수동 교체가 있으면 그 값)",
+  "agent_current": "에이전트가 보낸 원래 자막",
+  "prev": "...", "next": "...",
+  "slide_index": 3,
+  "connected": true,
+  "hidden": false,
+  "overridden": false,
+  "last_received": "2026-12-11T14:54:31.233+00:00",
+  "latency_ms": 1.7,
+  "packets_total": 12,
+  "rate_per_sec": 0.2,
+  "server_time": "2026-12-11T14:54:32.000+00:00"
+}</pre>
+<p><code>state</code> 메시지는 <b>항상 전체 상태</b>를 담습니다. 브라우저가 이전 메시지를 놓쳤더라도 다음 메시지 하나만 받으면 완전히 복구됩니다. 별도로 <code>{"type":"reload_ws"}</code> 메시지가 있으며, 받은 페이지는 WebSocket을 닫고 재연결합니다.</p>
+<h3>10-5. HTTP API</h3>
+<table>
+<tr><th>메서드·경로</th><th>요청</th><th>응답</th><th>오류</th></tr>
+<tr><td><code>GET /state</code></td><td>-</td><td>현재 상태 JSON (위 <code>state</code> 형식)</td><td>-</td></tr>
+<tr><td><code>GET /overlay</code></td><td>-</td><td>HTML</td><td>-</td></tr>
+<tr><td><code>GET /monitor</code></td><td>-</td><td>HTML</td><td>-</td></tr>
+<tr><td><code>POST /override/text</code></td><td><code>{"text": "..."}</code></td><td><code>{"ok": true, "overridden": true/false}</code></td><td>400: JSON 아님/<code>text</code> 누락, 403: 원격 호출</td></tr>
+<tr><td><code>POST /override/hide</code></td><td><code>{"hidden": true}</code> (생략하면 토글)</td><td><code>{"ok": true, "hidden": true/false}</code></td><td>403</td></tr>
+<tr><td><code>POST /override/reconnect</code></td><td>-</td><td><code>{"ok": true, "agents_notified": N}</code></td><td>403</td></tr>
+</table>
+<h4>명령줄에서 호출해 보기 (Windows PowerShell)</h4>
+<pre># 현재 상태 보기
+Invoke-RestMethod http://127.0.0.1:8765/state
+
+# 자막을 직접 지정
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/override/text `
+  -ContentType "application/json" -Body '{"text":"오늘 말씀\n시편 23편"}'
+
+# 자막 숨기기
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/override/hide `
+  -ContentType "application/json" -Body '{"hidden":true}'</pre>
+<div class="callout">스트림덱(Stream Deck)이나 단축키 프로그램에 위 호출을 연결하면 모니터 화면을 열지 않고도 자막 숨기기를 단축키로 쓸 수 있습니다. (개발자 제안이며 이 문서 작성 시점에 시도해 본 것은 아닙니다.)</div>
+</section>
+
+<section>
+<h2 class="ch">11. 네트워크와 보안</h2>
+<h3>11-1. 왜 Tailscale인가</h3>
+<p>강단 PC와 방송 PC는 같은 공유기에 있다는 보장이 없습니다. 인터넷으로 연결하려면 보통 공유기 포트포워딩, 고정 IP, 방화벽 설정이 필요한데, 교회 환경에서는 이를 만지기 어려운 경우가 많습니다. <b>Tailscale</b>은 이 문제를 풉니다.</p>
+<table>
+<tr><th>방식</th><th>필요한 것</th><th>보안</th><th>난이도</th></tr>
+<tr><td>포트포워딩</td><td>공유기 관리자 권한, 고정/DDNS 주소</td><td>인터넷에 포트를 직접 노출 (위험)</td><td>높음</td></tr>
+<tr><td>클라우드 중계 서버</td><td>별도 서버 구축·운영 비용</td><td>서버 관리 필요</td><td>높음</td></tr>
+<tr class="hl"><td><b>Tailscale (채택)</b></td><td>양쪽 PC에 설치 + 같은 계정 로그인</td><td>종단 간 암호화, 외부에 포트를 열지 않음</td><td>낮음</td></tr>
+</table>
+<div class="fig">
+<svg viewBox="0 0 900 260" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="n1" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0,0 L9,3.5 L0,7 z" fill="#345"/></marker></defs>
+ <rect x="10" y="30" width="250" height="190" rx="14" fill="#eef3fa" stroke="#9db4d3"/><text x="135" y="55" text-anchor="middle" font-weight="700">교회 강단 (공유기 A)</text>
+ <rect x="45" y="80" width="180" height="60" rx="8" fill="#dff0e0" stroke="#5a8"/><text x="135" y="106" text-anchor="middle" font-weight="700">강단 PC</text><text x="135" y="126" text-anchor="middle" font-size="12">100.64.x.1 (Tailscale)</text>
+ <rect x="640" y="30" width="250" height="190" rx="14" fill="#f3eefa" stroke="#b7a1d6"/><text x="765" y="55" text-anchor="middle" font-weight="700">방송 부스 (공유기 B)</text>
+ <rect x="675" y="80" width="180" height="60" rx="8" fill="#e6dcf6" stroke="#85a"/><text x="765" y="106" text-anchor="middle" font-weight="700">방송 PC</text><text x="765" y="126" text-anchor="middle" font-size="12">100.64.x.2 (Tailscale)</text>
+ <ellipse cx="450" cy="125" rx="150" ry="70" fill="#fff6dd" stroke="#d3a63b"/><text x="450" y="115" text-anchor="middle" font-weight="700">인터넷</text><text x="450" y="135" text-anchor="middle" font-size="12">암호화된 터널 (가능하면 P2P)</text>
+ <g stroke="#345" stroke-width="2" marker-end="url(#n1)"><line x1="225" y1="110" x2="305" y2="115"/><line x1="595" y1="120" x2="675" y2="112"/></g>
+ <text x="450" y="235" text-anchor="middle" font-size="12" fill="#567">두 PC가 서로 다른 네트워크에 있어도 같은 사설망처럼 100.x.x.x 주소로 통신</text>
+</svg>
+{{cap Tailscale로 서로 다른 네트워크의 두 PC를 묶는 구조 (IP 주소는 예시)}}</div>
+<h3>11-2. 보안 설계</h3>
+<table>
+<tr><th>위협</th><th>대응</th><th>한계</th></tr>
+<tr><td>외부에서 서버에 접속</td><td>서버 설치 프로그램이 Windows 방화벽 규칙을 <b>Tailscale 대역(100.64.0.0/10)과 로컬(127.0.0.1)에서 오는 TCP 8765만</b> 허용하도록 등록</td><td>설치 프로그램을 쓰지 않고 exe만 단독 실행하면 이 규칙이 없음 (기본 Windows 방화벽이 외부 수신을 막는 상태에 의존)</td></tr>
+<tr><td>VPN 내부의 다른 기기가 가짜 자막 전송</td><td><code>auth_token</code> 설정 시 에이전트 접속에 토큰 필요 (불일치 시 401)</td><td>기본값은 빈 값(인증 없음). 사용하려면 양쪽 <code>config.json</code>에 같은 값을 설정</td></tr>
+<tr><td>VPN 내부의 다른 기기가 자막 조작</td><td><code>/override/*</code> 는 기본적으로 localhost만 허용 (403)</td><td><code>allow_remote_override</code>를 켜면 해제됨</td></tr>
+<tr><td>통신 도청</td><td>Tailscale 터널이 암호화함</td><td>앱 자체는 <code>ws://</code>(평문). 반드시 Tailscale 주소로만 연결하고 공인 인터넷에 서버를 직접 노출하지 말 것</td></tr>
+<tr><td>잘못된 JSON 등 비정상 입력</td><td>JSON 파싱 실패는 무시, 메시지 크기 상한 1MB</td><td>-</td></tr>
+<tr><td>서명되지 않은 exe</td><td>-</td><td>Windows SmartScreen 경고가 뜸. 코드 서명 인증서가 있으면 해결되나 현재 미적용</td></tr>
+</table>
+<div class="warn"><b>하지 말아야 할 것</b>: 공유기에서 8765 포트를 포트포워딩해서 인터넷에 직접 여는 것. 이 서버는 공개 인터넷 노출을 전제로 만들어지지 않았습니다. 항상 Tailscale(또는 같은 LAN) 안에서만 쓰세요.</div>
+<h3>11-3. 방화벽 규칙의 실제 내용</h3>
+<p>서버 설치 프로그램은 설치 시 다음 명령을 실행하고, 제거 시 같은 이름의 규칙을 삭제합니다.</p>
+<pre>netsh advfirewall firewall add rule name="TRAY CAPTION Server (Tailscale)" dir=in action=allow protocol=TCP localport=8765 remoteip=100.64.0.0/10,127.0.0.1</pre>
+<p>이 규칙이 실제 Windows 방화벽에서 의도대로 동작하는지는 <b>아직 확인하지 못했습니다</b>(Windows 실기 필요). 설치 후 다른 네트워크의 기기에서 8765 포트가 막혀 있는지 점검해 보시기 바랍니다.</p>
+</section>
