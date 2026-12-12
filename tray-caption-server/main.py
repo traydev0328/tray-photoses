@@ -274,7 +274,11 @@ def main() -> None:
     ap.add_argument("--no-tray", action="store_true", help="트레이 아이콘 없이 콘솔로 실행")
     ap.add_argument("--port", type=int)
     ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
+    ap.add_argument("--background", action="store_true", help="창 없이 트레이로만 시작 (Windows 시작 시 자동 실행용)")
     args = ap.parse_args()
+    # 바로가기/더블클릭으로 실행하면 항상 설정 '홈'을 연다. 자동 실행(--background)만 조용히 트레이로 시작.
+    if sys.platform.startswith("win") and not args.background and not args.no_tray:
+        args.open_settings = True
     cfg = load_config()
     if args.port:
         cfg["port"] = args.port

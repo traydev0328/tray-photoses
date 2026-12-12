@@ -129,7 +129,11 @@ def main() -> None:
     ap.add_argument("--selftest-out", help="--ocr-selftest 결과(JSON)를 저장할 파일 (창 없는 exe 용)")
     ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
     ap.add_argument("--ui-port", type=int, default=8766, help="설정 화면 포트 (기본 8766)")
+    ap.add_argument("--background", action="store_true", help="창 없이 트레이로만 시작 (Windows 시작 시 자동 실행용)")
     args = ap.parse_args()
+    # 바로가기/더블클릭으로 실행하면 항상 설정 '홈'을 연다. 자동 실행(--background)만 조용히 트레이로 시작.
+    if sys.platform.startswith("win") and not args.background and not args.no_tray and not args.demo:
+        args.open_settings = True
 
     if args.ocr_selftest is not None:
         sys.exit(ocr_selftest(args.ocr_selftest, args.selftest_out))

@@ -32,18 +32,20 @@ Name: "{app}"; Permissions: users-modify
 Name: "{app}\logs"; Permissions: users-modify
 
 [Icons]
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\설정 열기"; Filename: "{app}\{#AppExe}"; Parameters: "--open-settings"
 Name: "{group}\제거"; Filename: "{uninstallexe}"
 
 [Registry]
 ; Windows 시작 시 자동 실행
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TrayCaptionAgent"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TrayCaptionAgent"; ValueData: """{app}\{#AppExe}"" --background"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--open-settings"; Description: "TRAY CAPTION Agent 실행하고 설정 화면 열기"; Flags: nowait postinstall skipifsilent
 
 [Tasks]
+Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기 (누르면 설정 홈 화면이 열립니다)"
 Name: "tailscale"; Description: "Tailscale 자동 설치 (두 PC 를 안전하게 연결하는 무료 VPN · 이미 설치되어 있으면 표시되지 않음)"; Check: NeedTailscale
 
 [Code]

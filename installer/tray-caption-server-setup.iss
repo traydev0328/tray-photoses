@@ -33,13 +33,14 @@ Name: "{app}"; Permissions: users-modify
 Name: "{app}\logs"; Permissions: users-modify
 
 [Icons]
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\모니터 열기"; Filename: "http://localhost:8765/monitor"
 Name: "{group}\설정 열기"; Filename: "{app}\{#AppExe}"; Parameters: "--open-settings"
 Name: "{group}\제거"; Filename: "{uninstallexe}"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TrayCaptionServer"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TrayCaptionServer"; ValueData: """{app}\{#AppExe}"" --background"; Flags: uninsdeletevalue
 
 [Run]
 ; 방화벽: Tailscale 대역(100.64.0.0/10) 및 로컬 PC 에서 오는 트래픽만 허용
@@ -50,6 +51,7 @@ Filename: "{app}\{#AppExe}"; Parameters: "--open-settings"; Description: "TRAY C
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""TRAY CAPTION Server (Tailscale)"""; Flags: runhidden
 
 [Tasks]
+Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기 (누르면 설정 홈 화면이 열립니다)"
 Name: "tailscale"; Description: "Tailscale 자동 설치 (두 PC 를 안전하게 연결하는 무료 VPN · 이미 설치되어 있으면 표시되지 않음)"; Check: NeedTailscale
 
 [Code]

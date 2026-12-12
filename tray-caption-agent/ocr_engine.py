@@ -73,8 +73,9 @@ class RapidOcrEngine:
 
     name = "rapidocr-ppocrv5-ko"
 
-    def __init__(self, limit_side: int = 1280, threads: int = 0):
+    def __init__(self, limit_side: int = 1280, threads: int = 0, fast_side: int = 960):
         self.limit_side = limit_side
+        self.fast_side = fast_side
         self.threads = threads
         self._eng = None
         self._lock = threading.Lock()
@@ -112,11 +113,29 @@ class RapidOcrEngine:
             image = cv2.imdecode(data, cv2.IMREAD_COLOR)
             if image is None:
                 raise ValueError("이미지를 읽을 수 없습니다")
+        # 1단계: 큰 가사용 빠른 패스(긴 변 fast_side 로 축소) -> 결과가 부실하면 2단계: 원본 해상도(limit_side)로 정밀 재인식
+        h, w = image.shape[:2]
+        if self.fast_side and max(h, w) > self.fast_side:
+            import cv2
+            k = self.fast_side / max(h, w)
+            small = cv2.resize(image, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
+            out = self._run(small, 1 / k)
+            if self._good(out):
+                return out
+        return self._run(image, 1.0)
+
+    @staticmethod
+    def _good(lines: list[OcrLine]) -> bool:
+        """가사로 쓸 만한 줄(신뢰도 0.8 이상, 3자 이상)이 있고 전체 평균 신뢰도가 낮지 않으면 빠른 패스 결과를 신뢰."""
+        solid = [l for l in lines if l.conf >= 0.8 and len(l.text) >= 3]
+        return bool(solid) and all(l.conf >= 0.6 for l in solid)
+
+    def _run(self, image, scale: float) -> list[OcrLine]:
         r = self._eng(image)
         if r is None or r.boxes is None or r.txts is None:
             return []
         out = []
         for box, txt, sc in zip(r.boxes, r.txts, r.scores):
-            xs, ys = [p[0] for p in box], [p[1] for p in box]
+            xs, ys = [p[0] * scale for p in box], [p[1] * scale for p in box]
             out.append(OcrLine(str(txt), float(min(xs)), float(min(ys)), float(max(xs) - min(xs)), float(max(ys) - min(ys)), float(sc)))
         return out
