@@ -166,6 +166,9 @@ def build_image_deck(path, lines_list, mixed=False):
 
 @pytest.fixture
 def image_deck(tmp_path):
+    from make_ocr_samples import fonts_available
+    if not fonts_available():
+        pytest.skip("한글 글꼴(NanumBarunGothic) 없음")
     f = tmp_path / "이미지찬양.pptx"
     build_image_deck(f, HYMNS, mixed=True)
     return f
