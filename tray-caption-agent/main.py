@@ -13,7 +13,7 @@ import threading
 import time
 
 from ppt_watcher import ComBackend, PptWatcher, PptxBackend
-from agent_settings import load_config, setup_logging
+from agent_settings import app_dir, load_config, setup_logging
 from ws_client import WsClient
 
 log = logging.getLogger("tray-caption-agent")
@@ -25,7 +25,12 @@ class AgentApp:
         self.ppt_status, self.ppt_detail = "no_powerpoint", "PowerPoint 대기"
         self.ws = WsClient(cfg["server_url"], cfg.get("auth_token", ""), cfg["heartbeat_sec"],
                            on_status=lambda c: None)
-        self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status)
+        from ocr_engine import RapidOcrEngine
+        from ocr_prep import OcrPrep
+        # 이미지 가사 OCR: 엔진은 첫 작업 때 로드되므로 OCR 을 안 쓰면 비용이 없다
+        self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_export_width", 1280))),
+                           cache_path=app_dir() / "ocr_cache.json")
+        self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr)
         self.last_snapshot: dict | None = None
 
     def apply_config(self, new: dict) -> None:
@@ -64,7 +69,42 @@ class AgentApp:
 
     def stop(self):
         self.watcher.stop()
+        self.ocr.stop()
         self.ws.stop()
+
+
+def ocr_selftest(image: str, out: str | None) -> int:
+    """exe/설치본에서 OCR 이 실제로 동작하는지 확인 (모델 파일 위치, onnxruntime, rapidocr 데이터 파일)."""
+    import json
+    import time
+    res = {"ok": False}
+    try:
+        from ocr_engine import RapidOcrEngine, find_model
+        from ocr_text import select_lyrics
+        res["models"] = {k: str(find_model(k)) for k in ("det", "rec")}
+        eng = RapidOcrEngine()
+        t0 = time.perf_counter()
+        eng.load()
+        res["load_ms"] = round((time.perf_counter() - t0) * 1000)
+        if image:
+            t0 = time.perf_counter()
+            lines = eng.recognize(image)
+            res["ocr_ms"] = round((time.perf_counter() - t0) * 1000)
+            res["lines"] = [l.to_json() for l in lines]
+            res["text"] = select_lyrics(lines, max((l.y + l.h for l in lines), default=1080))
+        else:
+            import numpy as np
+            eng.recognize(np.full((360, 640, 3), 255, dtype=np.uint8))
+        res["ok"] = True
+    except Exception as e:      # noqa: BLE001
+        res["error"] = f"{type(e).__name__}: {e}"
+    txt = json.dumps(res, ensure_ascii=False, indent=2)
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(txt)
+    elif sys.stdout is not None:
+        print(txt)
+    return 0 if res["ok"] else 1
 
 
 def already_running(ui_port: int) -> bool:
@@ -84,10 +124,15 @@ def main() -> None:
     ap.add_argument("--demo", metavar="PPTX", help="PowerPoint 대신 pptx 파일로 슬라이드쇼를 흉내냄")
     ap.add_argument("--interval", type=float, default=3.0, help="--demo 슬라이드 자동 넘김 간격(초)")
     ap.add_argument("--server", help="config.json 의 server_url 덮어쓰기")
+    ap.add_argument("--ocr-selftest", nargs="?", const="", metavar="IMAGE",
+                    help="OCR 엔진/모델이 정상 로드되는지 검사하고 종료 (IMAGE 가 있으면 그 이미지를 인식)")
+    ap.add_argument("--selftest-out", help="--ocr-selftest 결과(JSON)를 저장할 파일 (창 없는 exe 용)")
     ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
     ap.add_argument("--ui-port", type=int, default=8766, help="설정 화면 포트 (기본 8766)")
     args = ap.parse_args()
 
+    if args.ocr_selftest is not None:
+        sys.exit(ocr_selftest(args.ocr_selftest, args.selftest_out))
     if not args.demo and already_running(args.ui_port):
         if args.open_settings:
             from appwindow import open_window

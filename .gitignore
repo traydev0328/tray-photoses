@@ -6,3 +6,8 @@ dist/
 *.spec
 installer/Output/
 tray-caption-*/logs/*.log*
+tray-caption-agent/models/
+tests/ocr_samples/*
+!tests/ocr_samples/hymn_example.png
+ocr_cache.json
+tray-caption-*/style.json

@@ -54,6 +54,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
   <button class="nav on" data-tab="st">상태</button>
   <button class="nav" data-tab="conn">서버 연결</button>
   <button class="nav" data-tab="rec">가사 인식</button>
+  <button class="nav" data-tab="ocr">이미지 가사 (OCR)</button>
   <button class="nav" data-tab="sys">시작 · 정보</button>
   <div class="grow"></div>
   <div class="row" style="padding:0 10px"><span style="color:var(--dim);font-size:12px">테마</span><button class="b s" id="themeBtn">🌙 다크</button></div>
@@ -66,6 +67,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
     <span class="pill"><span class="dot" id="dPpt"></span><span id="tPpt">PowerPoint</span></span>
     <span class="pill"><span class="dot" id="dSrv"></span><span id="tSrv">서버</span></span>
     <span class="pill"><span class="dot" id="dTs"></span><span id="tTs">Tailscale</span></span>
+    <span class="pill"><span class="dot" id="dOcr"></span><span id="tOcr">OCR</span></span>
   </div>
   <div class="grid g2">
     <div class="card"><h2>마지막으로 보낸 자막</h2><div class="big empty" id="last">(아직 없음)</div>
@@ -110,6 +112,29 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
     <div class="hint" style="margin:0 0 10px">자동 인식이 안 맞는 슬라이드에 직접 가사를 지정합니다. 번호만 쓰면 모든 파일에, <code>파일명.pptx#3</code> 형식이면 그 파일에만 적용됩니다.</div>
     <div id="ovList"></div></div>
   <div class="row"><button class="b p" id="saveRec">저장하고 적용</button><span class="dirty" id="dirtyRec" style="display:none">● 저장 안 됨</span></div>
+</section>
+
+<section class="tab" id="tab-ocr">
+  <h1>이미지 가사 (OCR)</h1><div class="sub">가사가 그림으로 들어 있는 PPT도 읽습니다 — PPT를 열면 모든 슬라이드를 미리 인식해 두므로, 슬라이드를 넘길 때는 기다림이 없습니다</div>
+  <div class="grid g2">
+    <div class="card"><h2>엔진 상태</h2>
+      <div class="row"><span class="pill"><span class="dot" id="oDot"></span><span id="oState">-</span></span><span class="pill" id="oAvg">슬라이드당 -</span><span class="pill" id="oDone">완료 0장</span></div>
+      <div class="hint" id="oMsg"></div>
+      <div class="row" style="margin-top:12px"><button class="b" id="oRerun">전체 다시 인식</button><button class="b" id="oModels" style="display:none">OCR 모델 내려받기 (약 18MB)</button></div>
+      <div class="hint">엔진: PP-OCRv5 한국어 (RapidOCR · ONNX Runtime, 무료·오프라인·CPU). 인식 결과는 PPT 파일별로 저장되어, 같은 파일을 다시 열면 즉시 준비됩니다.</div></div>
+    <div class="card"><h2>열려 있는 PPT</h2><div id="oDecks"><div class="hint">열려 있는 프레젠테이션이 없습니다</div></div></div>
+  </div>
+  <div class="card" id="oSlidesCard" style="display:none"><h2>인식 결과 확인 · <span id="oSlidesName"></span></h2><div id="oSlides"></div></div>
+  <div class="card"><h2>설정 <span class="badge">즉시 적용</span></h2><div class="form">
+    <label>사용 방식</label><div><select id="oMode"><option value="auto">자동 — PPT 글자가 없는 이미지 슬라이드만</option><option value="always">항상 — 그림이 있는 슬라이드는 모두 OCR</option><option value="off">끄기</option></select>
+      <div class="hint">자동: 진짜 글자(가사)가 있는 슬라이드는 PPT 글자를 그대로 쓰므로 가장 정확하고 빠릅니다.</div></div>
+    <label>가사 줄 높이 비율</label><div><div class="row"><input type="range" id="oRatio" min="0.3" max="1" step="0.01" style="flex:1"><b id="oRatioV"></b></div>
+      <div class="hint">가장 큰 글자 줄 높이의 이 비율 이상만 가사로 봅니다 (로고·쪽번호·워터마크 제외). 악보 슬라이드 기본 60%.</div></div>
+    <label>인식 신뢰도 하한</label><div><div class="row"><input type="range" id="oConf" min="0.1" max="0.95" step="0.05" style="flex:1"><b id="oConfV"></b></div></div>
+    <label>이미지 가사 판정 글자 크기</label><div><div class="row"><input type="number" id="oPt" min="8" max="120" style="width:100px"> pt 미만</div><div class="hint">슬라이드에 이 크기보다 작은 PPT 글자(쪽번호 등)만 있으면 그림 속 가사로 보고 OCR 합니다.</div></div>
+    <label>OCR 이미지 해상도</label><div><select id="oWidth"><option value="960">960px (가장 빠름)</option><option value="1280">1280px (권장)</option><option value="1920">1920px (작은 글씨용)</option></select></div>
+  </div><div class="row" style="margin-top:16px"><button class="b p" id="oSave">저장하고 적용</button><span class="dirty" id="dirtyOcr" style="display:none">● 저장 안 됨</span></div>
+  <div class="hint">가사에 띄어쓰기가 없으면(그림 속 글자가 붙어 있는 경우) 방송에도 있는 그대로 나옵니다.</div></div>
 </section>
 
 <section class="tab" id="tab-sys">
@@ -217,15 +242,53 @@ $("saveRec").onclick = async () => {
   catch (e) { toast("저장 실패: " + e.message); }
 };
 
+/* OCR */
+let ocrDirty = false, openDeck = null;
+const markOcr = () => { ocrDirty = true; $("dirtyOcr").style.display = ""; };
+["oMode", "oPt", "oWidth"].forEach((id) => $(id).oninput = markOcr);
+$("oRatio").oninput = () => { $("oRatioV").textContent = Math.round($("oRatio").value * 100) + "%"; markOcr(); };
+$("oConf").oninput = () => { $("oConfV").textContent = Math.round($("oConf").value * 100) + "%"; markOcr(); };
+$("oSave").onclick = async () => {
+  try { await api("/api/config", "PUT", {ocr_mode: $("oMode").value, ocr_height_ratio: +$("oRatio").value, ocr_min_conf: +$("oConf").value,
+      ocr_text_min_pt: +$("oPt").value, ocr_export_width: +$("oWidth").value}); ocrDirty = false; $("dirtyOcr").style.display = "none"; toast("저장하고 적용했습니다"); }
+  catch (e) { toast("저장 실패: " + e.message); }
+};
+$("oRerun").onclick = async () => { if (!confirm("저장된 OCR 결과를 지우고 모든 PPT 를 다시 인식할까요?")) return; await api("/api/ocr/rerun", "POST", {}); toast("다시 인식을 시작합니다"); };
+$("oModels").onclick = async () => { await api("/api/ocr/models", "POST", {}); toast("모델을 내려받는 중입니다"); };
+const STATE = {idle: ["대기 중", ""], loading: ["모델 불러오는 중", "warn"], working: ["인식 중", "ok"], ready: ["준비 완료", "ok"], error: ["오류", ""], disabled: ["사용 안 함", "warn"]};
+async function refreshOcr() {
+  let o; try { o = await api("/api/ocr" + (openDeck ? "?key=" + encodeURIComponent(openDeck) : "")); } catch (_) { return; }
+  const [t, cls] = STATE[o.state] || [o.state, ""];
+  const off = o.mode === "off";
+  $("oDot").className = "dot " + (off ? "warn" : cls); $("oState").textContent = off ? "꺼짐" : t;
+  $("dOcr").className = "dot " + (off ? "warn" : cls); $("tOcr").textContent = "OCR " + (off ? "꺼짐" : t);
+  $("oAvg").textContent = o.avg_ms ? `슬라이드당 약 ${o.avg_ms}ms` : "슬라이드당 -";
+  $("oDone").textContent = `완료 ${o.done}장` + (o.failed ? ` · 실패 ${o.failed}` : "") + (o.queued ? ` · 대기 ${o.queued}` : "");
+  $("oMsg").textContent = o.message || ""; $("oModels").style.display = o.models ? "none" : "";
+  if (!o.models && !o.message) $("oMsg").textContent = "OCR 모델 파일이 없습니다. 아래 버튼으로 내려받거나, 설치 프로그램으로 다시 설치하세요.";
+  $("oDecks").innerHTML = o.decks.length ? o.decks.map((d) => {
+    const pct = d.ocr_slides ? Math.round(100 * d.ocr_done / d.ocr_slides) : 100;
+    const sc = d.scanned < d.slides ? ` · 검사 ${d.scanned}/${d.slides}장` : "";
+    return `<div class="peer" style="margin-bottom:8px;display:block"><div class="row"><b>${esc(d.name)}</b><span style="flex:1"></span><span style="color:var(--dim)">${d.slides}장${sc}</span></div>
+      <div style="height:8px;background:var(--line);border-radius:4px;margin:8px 0;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--ok);transition:.3s"></div></div>
+      <div class="row"><span>${d.ocr_slides ? `이미지 가사 ${d.ocr_slides}장 중 <b>${d.ocr_done}장</b> 준비됨` : (d.scanned < d.slides ? "검사 중…" : "이미지 가사 슬라이드 없음 (PPT 글자 사용)")}</span><span style="flex:1"></span>
+      ${d.ocr_slides ? `<button class="b s" data-deck="${esc(d.key)}" data-name="${esc(d.name)}">결과 보기</button>` : ""}</div></div>`; }).join("") : '<div class="hint">열려 있는 프레젠테이션이 없습니다. PowerPoint 에서 PPT 를 열면 자동으로 준비를 시작합니다.</div>';
+  document.querySelectorAll("#oDecks [data-deck]").forEach((b) => b.onclick = () => { openDeck = b.dataset.deck; $("oSlidesName").textContent = b.dataset.name; refreshOcr(); });
+  if (openDeck && o.slides) { $("oSlidesCard").style.display = "";
+    $("oSlides").innerHTML = o.slides.map((s) => `<div class="ov" style="grid-template-columns:70px 1fr"><b>#${s.index}</b><div class="url" style="white-space:pre-line">${s.ready ? (s.text ? esc(s.text) : "(가사를 찾지 못함)") : "인식 대기 중…"}</div></div>`).join("") || '<div class="hint">결과 없음</div>'; }
+}
+
 async function loadCfg() {
   CFG = (await api("/api/config")).config; const u = parseUrl(CFG.server_url);
   $("host").value = u.host; $("port").value = u.port; $("token").value = CFG.auth_token || ""; updFinal();
   $("ratio").value = CFG.font_size_ratio; $("ratioV").textContent = Math.round(CFG.font_size_ratio * 100) + "%";
   $("poll").value = CFG.poll_interval_sec; $("retry").value = CFG.ppt_retry_sec; $("hb").value = CFG.heartbeat_sec; $("log").value = CFG.log_level;
+  $("oMode").value = CFG.ocr_mode; $("oRatio").value = CFG.ocr_height_ratio; $("oRatioV").textContent = Math.round(CFG.ocr_height_ratio * 100) + "%";
+  $("oConf").value = CFG.ocr_min_conf; $("oConfV").textContent = Math.round(CFG.ocr_min_conf * 100) + "%"; $("oPt").value = CFG.ocr_text_min_pt; $("oWidth").value = CFG.ocr_export_width;
   $("ovList").innerHTML = ""; Object.entries(CFG.manual_overrides || {}).forEach(([k, v]) => ovRow(k, v));
   connDirty = recDirty = false; $("dirtyConn").style.display = $("dirtyRec").style.display = "none";
 }
-(async () => { await loadCfg(); await refreshStatus(); await loadTs(); setInterval(refreshStatus, 1500);
+(async () => { await loadCfg(); await refreshStatus(); await loadTs(); await refreshOcr(); setInterval(refreshStatus, 1500); setInterval(refreshOcr, 1500);
   const h = location.hash.slice(1); if (h) document.querySelector(`.nav[data-tab=${h}]`)?.click(); })();
 </script>
 </body>

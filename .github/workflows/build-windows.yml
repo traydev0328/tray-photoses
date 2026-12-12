@@ -8,22 +8,29 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      - name: OCR 모델 내려받기 (테스트/exe 번들용, 약 18MB)
+        shell: bash
+        working-directory: tray-caption-agent
+        run: python -c "from ocr_engine import download_models; from pathlib import Path; download_models(print, Path('models'))"
+
       - name: 테스트 의존성 + pytest
         shell: bash
         run: |
-          pip install aiohttp websockets pystray Pillow python-pptx pytest pytest-asyncio pyinstaller pywin32
+          pip install aiohttp websockets pystray Pillow python-pptx pytest pytest-asyncio pyinstaller pywin32 rapidocr onnxruntime
           python -m pytest -q -W ignore
 
       - name: 에이전트 exe
         shell: bash
         working-directory: tray-caption-agent
-        run: pyinstaller --noconfirm --onefile --windowed --icon=../installer/icon.ico --name=TrayCaptionAgent --add-data "ui;ui" --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py
+        run: python build_agent.py
 
       - name: 서버 exe
         shell: bash
@@ -40,6 +47,15 @@ jobs:
           $o = Invoke-WebRequest http://127.0.0.1:8765/overlay -UseBasicParsing
           if ($o.Content -notmatch "TRAY CAPTION Overlay") { throw "overlay.html 이 exe 에 포함되지 않음" }
           Stop-Process -Id $p.Id -Force
+
+      - name: 에이전트 exe OCR 셀프테스트 (exe 안에서 한글 이미지 가사 인식)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath tray-caption-agent\dist\TrayCaptionAgent.exe -ArgumentList "--ocr-selftest","tests\ocr_samples\hymn_example.png","--selftest-out","ocr_out.json" -PassThru -Wait
+          Get-Content ocr_out.json -Encoding utf8 | Write-Host
+          $j = Get-Content ocr_out.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if (-not $j.ok) { throw "OCR 셀프테스트 실패: $($j.error)" }
+          if ($j.text -notmatch "내가누려왔던모든것들이") { throw "OCR 결과가 기대와 다름: $($j.text)" }
 
       - name: 에이전트 exe 스모크 테스트 (기동 후 크래시 여부)
         shell: pwsh

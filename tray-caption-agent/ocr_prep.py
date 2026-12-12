@@ -1,0 +1,321 @@
+"""이미지 가사 슬라이드의 OCR 사전 준비.
+
+핵심 아이디어: OCR 은 슬라이드를 넘길 때 하는 것이 아니라 **PPT 를 열었을 때** 전부 미리 해 둔다.
+  - DeckPrepper : (PowerPoint 스레드에서만 호출) 열려 있는 모든 프레젠테이션을 훑어 OCR 이 필요한 슬라이드를 찾고
+                  슬라이드 이미지를 내보내 작업 큐에 넣는다. 현재/앞뒤 슬라이드를 먼저, 나머지는 순서대로.
+  - OcrPrep     : (별도 작업 스레드) 큐를 처리해 결과를 메모리 + 디스크(ocr_cache.json)에 저장하고 알린다.
+슬라이드 전환 시에는 이미 저장된 결과를 읽기만 하므로 지연이 OCR 속도와 무관하다.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import os
+import queue
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from ocr_text import OcrLine, select_lyrics
+from text_extractor import extract_lyrics
+
+log = logging.getLogger("tray-caption-agent.ocr")
+CACHE_MAX = 3000
+
+
+def need_ocr(mode: str, info: dict, shapes: list, ratio: float, text_min_pt: float) -> bool:
+    """이 슬라이드를 OCR 해야 하는가?
+    off: 안 함 / always: 의미 있는 그림이 있으면 함 /
+    auto: (그림이 크거나 글자 상자가 하나도 안 잡히는데 도형은 있음) 이면서 PPT 글자가 없거나 너무 작을 때(로고·쪽번호 수준)."""
+    if mode == "off":
+        return False
+    pic = info.get("pic_frac", 0.0)
+    if mode == "always":
+        return pic >= 0.05
+    text = extract_lyrics(shapes, ratio)
+    sizes = [s.font_size for s in shapes if s.font_size]
+    maxpt = max(sizes) if sizes else 0.0
+    weak = (not text) or (maxpt and maxpt < text_min_pt)
+    return bool(weak and (pic >= 0.15 or info.get("shapes", 0) > 0 and not text))
+
+
+class OcrPrep:
+    def __init__(self, cfg: dict, on_ready=lambda key, idx: None, engine=None, cache_path: Path | None = None):
+        self.cfg = cfg
+        self.on_ready = on_ready
+        self.engine = engine
+        self.cache_path = cache_path
+        self._res: dict[tuple[str, int], tuple[list[OcrLine], int, int]] = {}
+        self._disk: dict[str, dict] = {}
+        self._q: queue.PriorityQueue = queue.PriorityQueue()
+        self._seq = itertools.count()
+        self._queued: set[tuple[str, int]] = set()
+        self._lock = threading.Lock()
+        self._halt = threading.Event()
+        self._dirty = False
+        self.state = "idle"            # idle | loading | working | ready | error
+        self.message = ""
+        self.done = self.failed = 0
+        self.last_ms: float | None = None
+        self.times: list[float] = []
+        self._load_disk()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="ocr-worker")
+        self._thread.start()
+
+    # ---- 디스크 캐시 ----
+    def _load_disk(self) -> None:
+        if self.cache_path and self.cache_path.exists():
+            try:
+                self._disk = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self._disk = {}
+
+    def _save_disk(self) -> None:
+        if not self.cache_path or not self._dirty:
+            return
+        if len(self._disk) > CACHE_MAX:
+            for k in sorted(self._disk, key=lambda k: self._disk[k].get("t", 0))[: len(self._disk) - CACHE_MAX]:
+                del self._disk[k]
+        try:
+            tmp = self.cache_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._disk, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.cache_path)
+            self._dirty = False
+        except OSError as e:
+            log.warning("OCR 캐시 저장 실패: %s", e)
+
+    def cached(self, cache_key: str):
+        e = self._disk.get(cache_key)
+        if not e:
+            return None
+        return [OcrLine.from_json(v) for v in e["lines"]], e["w"], e["h"]
+
+    # ---- 결과 접근 ----
+    def put(self, key: str, idx: int, lines, w: int, h: int) -> None:
+        with self._lock:
+            self._res[(key, idx)] = (lines, w, h)
+
+    def get(self, key: str, idx: int):
+        return self._res.get((key, idx))
+
+    def lyrics(self, key: str, idx: int) -> str | None:
+        """저장된 OCR 결과를 현재 설정(높이 비율/신뢰도)으로 가사 문자열로 변환. 아직 준비 안 됐으면 None."""
+        r = self.get(key, idx)
+        if r is None:
+            return None
+        lines, w, h = r
+        return select_lyrics(lines, h, float(self.cfg.get("ocr_height_ratio", 0.6)),
+                             float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
+
+    def forget(self, key: str) -> None:
+        with self._lock:
+            for k in [k for k in self._res if k[0] == key]:
+                del self._res[k]
+
+    def pending(self) -> int:
+        return len(self._queued)
+
+    # ---- 작업 ----
+    def submit(self, key: str, idx: int, png: str, cache_key: str, prio: int) -> None:
+        if (key, idx) in self._queued:
+            return
+        self._queued.add((key, idx))
+        self._q.put((prio, next(self._seq), key, idx, png, cache_key))
+
+    def reprioritize(self, key: str, idx: int, png: str, cache_key: str) -> None:
+        """이미 큐에 있어도 급한 우선순위로 다시 넣는다 (중복 처리는 결과 존재 검사로 건너뜀)."""
+        self._q.put((-1, next(self._seq), key, idx, png, cache_key))
+        self._queued.add((key, idx))
+
+    def _run(self) -> None:
+        while not self._halt.is_set():
+            try:
+                prio, _, key, idx, png, ck = self._q.get(timeout=0.5)
+            except queue.Empty:
+                if self.state == "working":
+                    self.state = "ready"
+                self._save_disk()
+                continue
+            if (key, idx) in self._res and not self._res_stale(key, idx):
+                self._queued.discard((key, idx)); self._rm(png)
+                continue
+            try:
+                if self.engine is None:
+                    raise RuntimeError("OCR 엔진이 없습니다")
+                if not getattr(self.engine, "loaded", True):
+                    self.state = "loading"                # 첫 작업: 모델 로드(수 초) 중
+                self.engine.load()
+                t0 = time.perf_counter()
+                self.state = "working"
+                lines = self.engine.recognize(png)
+                from PIL import Image
+                with Image.open(png) as im:
+                    w, h = im.size
+                dt = (time.perf_counter() - t0) * 1000
+                self.last_ms = dt
+                self.times = (self.times + [dt])[-50:]
+                self.put(key, idx, lines, w, h)
+                self._disk[ck] = {"lines": [l.to_json() for l in lines], "w": w, "h": h, "t": time.time()}
+                self._dirty = True
+                self.done += 1
+                log.info("OCR 완료 #%d (%.0fms, %d줄) -> %r", idx, dt, len(lines),
+                         (self.lyrics(key, idx) or "")[:30])
+                self.on_ready(key, idx)
+            except Exception as e:      # noqa: BLE001
+                self.failed += 1
+                self.state, self.message = "error", f"{type(e).__name__}: {e}"
+                log.exception("OCR 실패 #%s", idx)
+            finally:
+                self._queued.discard((key, idx))
+                self._rm(png)
+
+    def _res_stale(self, key, idx) -> bool:
+        return False
+
+    @staticmethod
+    def _rm(png):
+        try:
+            os.unlink(png)
+        except OSError:
+            pass
+
+    def stop(self) -> None:
+        self._halt.set()
+        self._save_disk()
+
+    def status(self) -> dict:
+        avg = sum(self.times) / len(self.times) if self.times else None
+        return {"state": self.state, "message": self.message, "done": self.done, "failed": self.failed,
+                "queued": len(self._queued), "avg_ms": None if avg is None else round(avg),
+                "engine": getattr(self.engine, "name", None)}
+
+
+class DeckPrepper:
+    """PowerPoint 스레드 전용. step() 을 감시 루프에서 자주 호출하면 열려 있는 모든 PPT 를 조금씩 준비한다."""
+
+    def __init__(self, ocr: OcrPrep, cfg: dict):
+        self.ocr = ocr
+        self.cfg = cfg
+        self.decks: dict[str, dict] = {}
+        self._last_scan = 0.0
+        self._tmp = Path(tempfile.gettempdir()) / "traycaption_ocr"
+        self._tmp.mkdir(exist_ok=True)
+
+    # ---- 판정 (extract 에서도 사용) ----
+    def decide(self, backend, key: str, i: int, shapes=None) -> bool:
+        deck = self.decks.get(key)
+        if deck is not None and i in deck["need"]:
+            return deck["need"][i]
+        info = backend.slide_info(i, key if key else None)
+        shapes = shapes if shapes is not None else backend.slide_shapes(i, key if key else None)
+        need = need_ocr(self.cfg.get("ocr_mode", "auto"), info, shapes, float(self.cfg["font_size_ratio"]),
+                        float(self.cfg.get("ocr_text_min_pt", 28)))
+        if deck is not None:
+            deck["need"][i] = need
+            deck["info"][i] = info
+        return need
+
+    def _cache_key(self, deck: dict, key: str, i: int) -> str:
+        info = deck["info"].get(i) or {}
+        eng = getattr(self.ocr.engine, "name", "x")
+        return f"{key}|{deck['mtime']}|{info.get('id', i)}|{self.cfg.get('ocr_export_width', 1280)}|{eng}"
+
+    def _deck(self, d: dict) -> dict:
+        deck = self.decks.get(d["key"])
+        if deck and (deck["count"] != d["count"] or deck["mtime"] != d["mtime"]):
+            self.ocr.forget(d["key"])
+            deck = None
+        if deck is None:
+            deck = {"count": d["count"], "mtime": d["mtime"], "name": d["name"], "need": {}, "info": {},
+                    "exported": set(), "scan": 0, "order": None}
+            self.decks[d["key"]] = deck
+        return deck
+
+    def want(self, backend, key: str, i: int) -> None:
+        """슬라이드쇼에서 곧 필요한 슬라이드 -> 가장 급하게 처리."""
+        deck = self.decks.get(key)
+        if deck is None or i in deck["exported"]:
+            return
+        self._export(backend, key, deck, i, urgent=True)
+
+    def _export(self, backend, key, deck, i, urgent=False) -> None:
+        ck = self._cache_key(deck, key, i)
+        hit = self.ocr.cached(ck) if deck["mtime"] else None
+        if hit:                                             # 이전에 처리한 파일 -> 내보내기 없이 즉시 사용
+            lines, w, h = hit
+            self.ocr.put(key, i, lines, w, h)
+            deck["exported"].add(i)
+            self.ocr.on_ready(key, i)
+            return
+        png = str(self._tmp / f"s{abs(hash((key, i, time.time_ns()))) % 10**12}.png")
+        try:
+            backend.export_png(i, png, int(self.cfg.get("ocr_export_width", 1280)), key)
+        except Exception:
+            log.exception("슬라이드 이미지 내보내기 실패 #%s", i)
+            deck["exported"].add(i)
+            return
+        deck["exported"].add(i)
+        if urgent:
+            self.ocr.reprioritize(key, i, png, ck)
+        else:
+            self.ocr.submit(key, i, png, ck, 1 + i)
+
+    def step(self, backend, focus: tuple[str, int] | None, idle: bool) -> None:
+        if self.cfg.get("ocr_mode", "auto") == "off" or self.ocr.engine is None:
+            return
+        now = time.monotonic()
+        if now - self._last_scan > 1.0:                     # 열린 프레젠테이션 목록은 1초에 한 번만 확인
+            self._last_scan = now
+            try:
+                listed = backend.presentations()
+            except Exception:
+                return
+            keys = {d["key"] for d in listed}
+            for k in [k for k in self.decks if k not in keys]:
+                self.ocr.forget(k); del self.decks[k]
+            self._list = listed
+        for d in getattr(self, "_list", []):
+            deck = self._deck(d)
+            key = d["key"]
+            n = deck["count"]
+            if deck["order"] is None:
+                deck["order"] = list(range(1, n + 1))
+            if focus and focus[0] == key:                   # 슬라이드쇼 중이면 현재/다음/이전을 맨 앞으로
+                pos = focus[1]
+                first = [i for i in (pos, pos + 1, pos - 1) if 1 <= i <= n]
+                deck["order"] = first + [i for i in deck["order"] if i not in first]
+                deck["scan"] = 0
+            t_end = time.monotonic() + 0.015                 # 한 번에 15ms 이상 쓰지 않는다
+            exported = 0
+            for i in deck["order"]:
+                if time.monotonic() > t_end and exported:
+                    break
+                if i in deck["exported"] or (i in deck["need"] and not deck["need"][i]):
+                    continue
+                urgent = bool(focus and focus[0] == key and abs(i - focus[1]) <= 1)
+                if not urgent and not idle:
+                    break
+                try:
+                    if backend.is_hidden(i, key) and not urgent:
+                        deck["need"][i] = False
+                        continue
+                    if self.decide(backend, key, i):
+                        if exported and not urgent:
+                            break                            # 내보내기는 한 번에 한 장 (전환 지연 최소화)
+                        self._export(backend, key, deck, i, urgent)
+                        exported += 1
+                except Exception:
+                    log.exception("OCR 준비 중 오류 #%s", i)
+                    deck["need"][i] = False
+
+    def progress(self) -> list[dict]:
+        out = []
+        for key, deck in self.decks.items():
+            need = [i for i, v in deck["need"].items() if v]
+            done = [i for i in need if self.ocr.get(key, i) is not None]
+            out.append({"key": key, "name": deck["name"], "slides": deck["count"], "scanned": len(deck["need"]),
+                        "ocr_slides": len(need), "ocr_done": len(done),
+                        "complete": len(deck["need"]) >= deck["count"] and len(done) == len(need)})
+        return out

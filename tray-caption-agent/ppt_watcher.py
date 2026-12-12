@@ -18,6 +18,7 @@ from typing import Callable
 
 from cache import SlideCache
 from text_extractor import ShapeText, extract_lyrics, resolve_override
+import time
 
 log = logging.getLogger("tray-caption-agent.ppt")
 
@@ -71,9 +72,84 @@ class ComBackend:
             return None
         return self.app.SlideShowWindows(1)
 
+    def _pres(self, key=None):
+        """key=None 이면 슬라이드쇼 중인 프레젠테이션, 아니면 FullName 이 key 인 열려 있는 프레젠테이션."""
+        if key is None:
+            w = self._show()
+            return w.Presentation if w else None
+        for k in range(1, self.app.Presentations.Count + 1):
+            p = self.app.Presentations(k)
+            if p.FullName == key:
+                return p
+        return None
+
     def presentation_name(self):
         w = self._show()
         return w.Presentation.Name if w else ""
+
+    def presentation_key(self):
+        w = self._show()
+        return w.Presentation.FullName if w else ""
+
+    def presentations(self):
+        """열려 있는 모든 프레젠테이션 (슬라이드쇼 여부와 무관) -> OCR 사전 준비용."""
+        import os
+        out = []
+        for k in range(1, self.app.Presentations.Count + 1):
+            p = self.app.Presentations(k)
+            try:
+                mt = os.stat(p.FullName).st_mtime_ns
+            except OSError:
+                mt = 0
+            out.append({"key": p.FullName, "name": p.Name, "count": int(p.Slides.Count), "mtime": mt})
+        return out
+
+    def slide_info(self, i, key=None):
+        pres = self._pres(key)
+        sl = pres.Slides(i)
+        sw, sh = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+        acc = {"area": 0.0, "n": 0}
+
+        def walk(shapes):
+            for k in range(1, shapes.Count + 1):
+                shp = shapes(k)
+                try:
+                    if not shp.Visible:
+                        continue
+                    acc["n"] += 1
+                    if shp.Type == 6:
+                        walk(shp.GroupItems)
+                        continue
+                    is_pic = shp.Type in (11, 13)
+                    if not is_pic and shp.Type == 14:                        # 그림 자리표시자
+                        try:
+                            is_pic = shp.PlaceholderFormat.ContainedType == 13
+                        except Exception:
+                            pass
+                    if not is_pic:
+                        try:
+                            is_pic = shp.Fill.Visible and shp.Fill.Type == 6   # 그림으로 채운 도형
+                        except Exception:
+                            pass
+                    if is_pic:
+                        acc["area"] += max(0.0, min(float(shp.Width), sw)) * max(0.0, min(float(shp.Height), sh))
+                except Exception:
+                    log.exception("도형 검사 실패 (건너뜀)")
+        walk(sl.Shapes)
+        try:
+            bg = sl.Background.Fill if not sl.FollowMasterBackground else pres.SlideMaster.Background.Fill
+            if bg.Type == 6:
+                acc["area"] = sw * sh
+        except Exception:
+            pass
+        return {"id": int(sl.SlideID), "pic_frac": min(1.0, acc["area"] / (sw * sh)), "shapes": acc["n"]}
+
+    def export_png(self, i, path, width, key=None):
+        pres = self._pres(key)
+        sw, sh = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+        height = int(round(width * sh / sw))
+        pres.Slides(i).Export(path, "PNG", int(width), height)
+        return int(width), height
 
     def slide_count(self):
         w = self._show()
@@ -85,19 +161,19 @@ class ComBackend:
             return None
         return int(w.View.Slide.SlideIndex)
 
-    def is_hidden(self, i):
-        w = self._show()
+    def is_hidden(self, i, key=None):
+        pres = self._pres(key)
         try:
-            return bool(w.Presentation.Slides(i).SlideShowTransition.Hidden)
+            return bool(pres.Slides(i).SlideShowTransition.Hidden)
         except Exception:
             return False
 
-    def slide_shapes(self, i):
-        w = self._show()
+    def slide_shapes(self, i, key=None):
+        pres = self._pres(key)
         out: list[ShapeText] = []
-        if not w:
+        if not pres:
             return out
-        self._collect(w.Presentation.Slides(i).Shapes, out)
+        self._collect(pres.Slides(i).Shapes, out)
         return out
 
     def _collect(self, shapes, out):
@@ -143,15 +219,55 @@ class PptxBackend:
     def close(self): self.connected = False
     def pump(self): pass
     def presentation_name(self): return self.path.split("/")[-1]
+    def presentation_key(self): return self.path
     def slide_count(self): return len(self.prs.slides)
     def slideshow_position(self): return self.position
-    def is_hidden(self, i): return self.prs.slides[i - 1]._element.get("show") == "0"
+    def is_hidden(self, i, key=None): return self.prs.slides[i - 1]._element.get("show") == "0"
+
+    def presentations(self):
+        import os
+        try:
+            mt = os.stat(self.path).st_mtime_ns
+        except OSError:
+            mt = 0
+        return [{"key": self.path, "name": self.presentation_name(), "count": len(self.prs.slides), "mtime": mt}]
+
+    def _pictures(self, shapes, out):
+        for shp in shapes:
+            if shp.shape_type == 6:
+                self._pictures(shp.shapes, out)
+            elif shp.shape_type == 13:
+                out.append(shp)
+
+    def slide_info(self, i, key=None):
+        sl = self.prs.slides[i - 1]
+        pics: list = []
+        self._pictures(sl.shapes, pics)
+        sw, sh = self.prs.slide_width, self.prs.slide_height
+        area = sum(min(p.width, sw) * min(p.height, sh) for p in pics)
+        return {"id": int(sl.slide_id), "pic_frac": min(1.0, area / (sw * sh)), "shapes": len(sl.shapes)}
+
+    def export_png(self, i, path, width, key=None):
+        """테스트/데모용 '렌더링': 그림 도형을 제 위치에 합성한다 (글자 도형은 그리지 않음 -> 이미지 가사 슬라이드 전용)."""
+        import io
+        from PIL import Image
+        sw, sh = self.prs.slide_width, self.prs.slide_height
+        height = int(round(width * sh / sw))
+        canvas = Image.new("RGB", (int(width), height), (255, 255, 255))
+        pics: list = []
+        self._pictures(self.prs.slides[i - 1].shapes, pics)
+        for p in pics:
+            im = Image.open(io.BytesIO(p.image.blob)).convert("RGB")
+            w, h = max(1, int(p.width * width / sw)), max(1, int(p.height * width / sw))
+            canvas.paste(im.resize((w, h)), (int((p.left or 0) * width / sw), int((p.top or 0) * width / sw)))
+        canvas.save(path)
+        return int(width), height
 
     def goto(self, i: int | None):
         self.position = i
         self._cb()
 
-    def slide_shapes(self, i):
+    def slide_shapes(self, i, key=None):
         out: list[ShapeText] = []
         self._collect(self.prs.slides[i - 1].shapes, out)
         return out
@@ -181,8 +297,16 @@ class PptWatcher(threading.Thread):
     """
 
     def __init__(self, backend_factory: Callable[[], object], cfg: dict,
-                 on_snapshot: Callable[[dict], None], on_status: Callable[[str, str], None]):
+                 on_snapshot: Callable[[dict], None], on_status: Callable[[str, str], None], ocr=None):
         super().__init__(daemon=True, name="ppt-watcher")
+        self.ocr = ocr                                   # OcrPrep | None
+        self.prepper = None
+        if ocr is not None:
+            from ocr_prep import DeckPrepper
+            self.prepper = DeckPrepper(ocr, cfg)
+            ocr.on_ready = self._ocr_ready
+        self._dirty_slides: set[int] = set()
+        self._last_change = 0.0
         self.factory = backend_factory
         self.cfg = cfg
         self.on_snapshot = on_snapshot
@@ -214,17 +338,39 @@ class PptWatcher(threading.Thread):
         ratio = self.cfg["font_size_ratio"]
         overrides = self.cfg.get("manual_overrides", {})
 
+        key = b.presentation_key() if hasattr(b, "presentation_key") else ""
+        use_ocr = self.prepper is not None and self.cfg.get("ocr_mode", "auto") != "off"
+
         def extract(i):
             ov = resolve_override(overrides, pres, i)
             if ov is not None:
                 return ov
-            return extract_lyrics(b.slide_shapes(i), ratio)
+            shapes = b.slide_shapes(i)
+            text = extract_lyrics(shapes, ratio)
+            if use_ocr:
+                try:
+                    if self.prepper.decide(b, key, i, shapes):          # 이미지 가사 슬라이드
+                        got = self.ocr.lyrics(key, i)
+                        if got:
+                            return got                                   # 사전 준비된 OCR 결과 (즉시)
+                        if got is None:
+                            self.prepper.want(b, key, i)                 # 아직이면 이 슬라이드를 최우선으로 처리
+                except Exception:
+                    log.exception("OCR 결과 조회 실패 (PPT 텍스트로 대체)")
+            return text
 
         self.cache = SlideCache(extract, b.slide_count, b.is_hidden)
 
     def reload_config(self) -> None:
-        """설정(폰트 비율/수동 교체 등)이 바뀌면 캐시를 다시 만들고 현재 슬라이드를 다시 전송한다."""
+        """설정(폰트 비율/수동 교체/OCR 등)이 바뀌면 캐시를 다시 만들고 현재 슬라이드를 다시 전송한다."""
         self._reload = True
+        if self.prepper:
+            self.prepper.decks.clear()      # 판정을 다시 한다 (OCR 결과는 메모리/디스크 캐시에서 즉시 복원)
+        self.poke()
+
+    def _ocr_ready(self, key: str, idx: int) -> None:
+        """OCR 작업 스레드에서 호출됨: 해당 슬라이드를 다시 읽도록 표시하고 감시 루프를 깨운다."""
+        self._dirty_slides.add(idx)
         self.poke()
 
     def run(self):
@@ -253,6 +399,7 @@ class PptWatcher(threading.Thread):
             try:
                 self.backend.pump()
                 self._tick()
+                self._prep()
             except Exception as e:
                 log.exception("감시 오류 (PowerPoint 종료됐을 수 있음) -> 재연결")
                 try:
@@ -271,8 +418,22 @@ class PptWatcher(threading.Thread):
             except Exception:
                 pass
 
+    def _prep(self):
+        """열려 있는 모든 PPT 의 OCR 사전 준비를 조금씩 진행 (슬라이드 전환 직후 1초는 쉰다)."""
+        if not self.prepper or self._wake.is_set():
+            return
+        b = self.backend
+        pos = b.slideshow_position()
+        focus = (b.presentation_key(), pos) if pos is not None else None
+        idle = pos is None or time.monotonic() - self._last_change > 1.0
+        self.prepper.step(b, focus, idle)
+
     def _tick(self):
         b = self.backend
+        if self._dirty_slides and self.cache:
+            for i in list(self._dirty_slides):
+                self.cache.drop(i)
+            self._dirty_slides.clear()
         pos = b.slideshow_position()
         if pos is None:
             self._set_status("no_slideshow", "슬라이드쇼 아님 (대기)")
@@ -289,6 +450,7 @@ class PptWatcher(threading.Thread):
         if key == self._last_key:
             return
         self._last_key = key
+        self._last_change = time.monotonic()
         self.snapshot_count += 1
         self.on_snapshot({"current": cur, "prev": prev, "next": nxt,
                           "slide_index": pos, "presentation": pres})

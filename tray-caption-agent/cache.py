@@ -34,5 +34,9 @@ class SlideCache:
                 del self._data[k]
         return (self.text(p) if p else "", self.text(index), self.text(n) if n else "")
 
+    def drop(self, index: int) -> None:
+        """한 슬라이드의 캐시만 버린다 (OCR 결과가 늦게 도착했을 때)."""
+        self._data.pop(index, None)
+
     def invalidate(self) -> None:
         self._data.clear()

@@ -71,8 +71,34 @@ class SettingsServer:
                 "connected": a.ws.connected, "sent_count": a.ws.sent_count, "server_url": a.cfg["server_url"],
                 "last_slide": last.get("slide_index"), "last_text": last.get("current", ""),
                 "last_presentation": last.get("presentation", ""),
+                "ocr": self.ocr_status(),
                 "autostart": autostart.is_enabled(), "autostart_supported": autostart.supported(),
                 "version": VERSION, "app_dir": str(app_dir())}
+
+    def ocr_status(self) -> dict:
+        a = self.app
+        ocr = getattr(a, "ocr", None)
+        if ocr is None:
+            return {"state": "disabled", "decks": []}
+        from ocr_engine import models_present
+        st = ocr.status()
+        st["mode"] = a.cfg.get("ocr_mode", "auto")
+        st["models"] = models_present()
+        prep = getattr(a.watcher, "prepper", None)
+        st["decks"] = prep.progress() if prep else []
+        return st
+
+    def ocr_slides(self, key: str) -> list[dict]:
+        """한 프레젠테이션의 OCR 결과 목록 (설정 화면의 '인식 결과 확인'용)."""
+        ocr = self.app.ocr
+        prep = self.app.watcher.prepper
+        deck = prep.decks.get(key) if prep else None
+        out = []
+        if deck:
+            for i in sorted(deck["need"]):
+                if deck["need"][i]:
+                    out.append({"index": i, "text": ocr.lyrics(key, i), "ready": ocr.get(key, i) is not None})
+        return out
 
     def start(self) -> None:
         srv = self
@@ -136,6 +162,12 @@ class SettingsServer:
                     self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg}})
                 elif path == "/api/tailscale":
                     self._json(srv.ts_status())
+                elif path == "/api/ocr":
+                    q = parse_qs(urlparse(self.path).query)
+                    d = srv.ocr_status()
+                    if q.get("key"):
+                        d["slides"] = srv.ocr_slides(q["key"][0])
+                    self._json(d)
                 else:
                     self._json({"error": "not found"}, 404)
 
@@ -167,6 +199,24 @@ class SettingsServer:
                     log.info("설정 저장/적용: %s", changed)
                     self._json({"ok": True, "changed": changed,
                                 "restart_required": [k for k in changed if k == "log_level"]})
+                elif path == "/api/ocr/rerun":
+                    ocr, prep = a.ocr, a.watcher.prepper
+                    ocr._disk.clear(); ocr._dirty = True
+                    for k in list(prep.decks):
+                        ocr.forget(k)
+                    prep.decks.clear()
+                    a.watcher.reload_config()
+                    self._json({"ok": True})
+                elif path == "/api/ocr/models":
+                    def dl():
+                        from ocr_engine import download_models
+                        try:
+                            download_models(lambda m: setattr(a.ocr, "message", m))
+                            a.ocr.state, a.ocr.message = "idle", ""
+                        except Exception as e:      # noqa: BLE001
+                            a.ocr.state, a.ocr.message = "error", f"모델 다운로드 실패: {e}"
+                    threading.Thread(target=dl, daemon=True).start()
+                    self._json({"ok": True})
                 elif path == "/api/test":
                     self._json(test_server(str(body.get("server_url", "")), str(body.get("auth_token", ""))))
                 elif path == "/api/reconnect":

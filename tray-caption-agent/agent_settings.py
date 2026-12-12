@@ -27,6 +27,11 @@ DEFAULTS = {
     "ppt_retry_sec": 5.0,            # PowerPoint 재연결 시도 간격
     "heartbeat_sec": 1.0,
     "manual_overrides": {},          # {"12": "텍스트", "파일명.pptx#3": "텍스트"}
+    "ocr_mode": "auto",              # auto: PPT 글자가 없는 이미지 슬라이드만 / always: 그림 있는 슬라이드 항상 / off
+    "ocr_height_ratio": 0.6,         # OCR 줄 높이가 가장 큰 줄의 이 비율 이상일 때만 가사 (로고/쪽번호 제외)
+    "ocr_min_conf": 0.5,             # 인식 신뢰도 하한
+    "ocr_text_min_pt": 28,           # 이 크기(pt)보다 작은 PPT 글자만 있으면 이미지 가사로 본다
+    "ocr_export_width": 1280,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
     "log_level": "INFO",
 }
 
@@ -95,6 +100,20 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
     num("poll_interval_sec", 0.05, 2.0, "폴링 주기")
     num("ppt_retry_sec", 1.0, 60.0, "PowerPoint 재시도 간격")
     num("heartbeat_sec", 0.5, 10.0, "하트비트 간격")
+    num("ocr_height_ratio", 0.2, 1.0, "OCR 글자 높이 비율")
+    num("ocr_min_conf", 0.1, 0.95, "OCR 신뢰도 하한")
+    num("ocr_text_min_pt", 8, 120, "이미지 가사 판정 글자 크기")
+    if "ocr_export_width" in raw:
+        v = raw["ocr_export_width"]
+        if isinstance(v, int) and not isinstance(v, bool) and 640 <= v <= 2560:
+            new["ocr_export_width"] = v
+        else:
+            errs.append("OCR 이미지 가로 해상도는 640~2560 사이 정수여야 합니다")
+    if "ocr_mode" in raw:
+        if raw["ocr_mode"] in ("auto", "always", "off"):
+            new["ocr_mode"] = raw["ocr_mode"]
+        else:
+            errs.append("ocr_mode 는 auto / always / off 중 하나여야 합니다")
     if "log_level" in raw:
         if raw["log_level"] in ("DEBUG", "INFO", "WARNING", "ERROR"):
             new["log_level"] = raw["log_level"]
