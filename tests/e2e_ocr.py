@@ -43,7 +43,7 @@ cfg = dict(agent_settings.DEFAULTS, server_url=f"ws://127.0.0.1:{SPORT}/agent", 
 ws = WsClient(cfg["server_url"], "", 1.0); ws.start(); ws.wait_ready()
 backend = PptxBackend(str(deck))
 ocr = OcrPrep(cfg, engine=RapidOcrEngine(), cache_path=tmp / "ocr_cache.json")
-w = PptWatcher(lambda: backend, cfg, ws.send_update, lambda s, d: None, ocr=ocr); w.start()
+w = PptWatcher(lambda: backend, cfg, ws.send_update, lambda s, d: None, ocr=ocr, on_deck=ws.send_deck); w.start()
 
 
 class A:                                              # settings_server 가 필요로 하는 최소 앱
@@ -66,6 +66,8 @@ with sync_playwright() as p:
     ov = b.new_page(viewport={"width": 1280, "height": 720}); ov.goto(base + "/overlay?bg=1"); ov.wait_for_timeout(700)
     errs = []
     ov.on("pageerror", lambda e: errs.append(str(e)))
+    ov.wait_for_function("window.__cap.deck.length > 0 && window.__cap.fitCache.size > 0", timeout=15000)
+    print("오버레이 사전 렌더링:", ov.evaluate("[window.__cap.deck.length, window.__cap.fitCache.size]"), "(슬라이드 수, 계산해 둔 배율 수)")
     lat = []
     for i in (1, 3, 4, 5):
         t = time.perf_counter(); backend.goto(i)

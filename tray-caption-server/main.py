@@ -60,6 +60,7 @@ class Hub:
         self.clients: set[web.WebSocketResponse] = set()   # 모니터 등 전체 상태 구독자
         self.lite: set[web.WebSocketResponse] = set()      # 오버레이: 자막이 바뀔 때만 받는 경량 구독자
         self.agents: set[web.WebSocketResponse] = set()
+        self.deck_payload: str | None = None               # 에이전트가 보낸 PPT 전체 가사 (오버레이 사전 렌더링용)
         self._last_lite: str | None = self.lite_payload()   # 접속 직후 이미 받은 값과 같으면 재전송하지 않는다
 
     def lite_payload(self) -> str:
@@ -116,6 +117,13 @@ async def agent_ws(request: web.Request) -> web.WebSocketResponse:
                 hub.state.apply_slide_update(msg)
                 log.info("slide_update #%s %r", msg.get("slide_index"), str(msg.get("current", ""))[:40])
                 await hub.broadcast()
+            elif kind == "deck":
+                slides = msg.get("slides")
+                if isinstance(slides, list) and len(slides) <= 2000:
+                    hub.deck_payload = json.dumps({"type": "deck", "slides": [str(t)[:2000] for t in slides]},
+                                                  ensure_ascii=False, separators=(",", ":"))
+                    log.info("deck %d장 수신 (%s)", len(slides), str(msg.get("name", ""))[:40])
+                    await hub._send_all(hub.lite, hub.deck_payload)
             elif kind == "heartbeat":
                 # 지속 연결 확인용. 끊겼다가 복귀한 경우만 상태가 바뀌므로 필요 시 브로드캐스트.
                 pass
@@ -137,6 +145,8 @@ async def client_ws(request: web.Request) -> web.WebSocketResponse:
     target.add(ws)
     await ws.send_str(json.dumps({"type": "style", "style": hub.styles.active}, ensure_ascii=False))
     await ws.send_str(hub.lite_payload() if lite else json.dumps(hub.state.snapshot(), ensure_ascii=False))
+    if lite and hub.deck_payload:
+        await ws.send_str(hub.deck_payload)
     try:
         async for _ in ws:
             pass

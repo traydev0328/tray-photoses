@@ -297,7 +297,8 @@ class PptWatcher(threading.Thread):
     """
 
     def __init__(self, backend_factory: Callable[[], object], cfg: dict,
-                 on_snapshot: Callable[[dict], None], on_status: Callable[[str, str], None], ocr=None):
+                 on_snapshot: Callable[[dict], None], on_status: Callable[[str, str], None], ocr=None,
+                 on_deck: Callable[[dict], None] | None = None):
         super().__init__(daemon=True, name="ppt-watcher")
         self.ocr = ocr                                   # OcrPrep | None
         self.prepper = None
@@ -306,6 +307,9 @@ class PptWatcher(threading.Thread):
             self.prepper = DeckPrepper(ocr, cfg)
             ocr.on_ready = self._ocr_ready
         self._dirty_slides: set[int] = set()
+        self.on_deck = on_deck                           # 전체 가사 목록(미리 렌더링용) 전달
+        self._deck_pub: dict = {}
+        self._deck_sent = None
         self._last_change = 0.0
         self.factory = backend_factory
         self.cfg = cfg
@@ -364,6 +368,7 @@ class PptWatcher(threading.Thread):
     def reload_config(self) -> None:
         """설정(폰트 비율/수동 교체/OCR 등)이 바뀌면 캐시를 다시 만들고 현재 슬라이드를 다시 전송한다."""
         self._reload = True
+        self._deck_pub = {}
         if self.prepper:
             self.prepper.decks.clear()      # 판정을 다시 한다 (OCR 결과는 메모리/디스크 캐시에서 즉시 복원)
         self.poke()
@@ -371,6 +376,7 @@ class PptWatcher(threading.Thread):
     def _ocr_ready(self, key: str, idx: int) -> None:
         """OCR 작업 스레드에서 호출됨: 해당 슬라이드를 다시 읽도록 표시하고 감시 루프를 깨운다."""
         self._dirty_slides.add(idx)
+        self._deck_pub.get("texts", {}).pop(idx, None)     # 전체 목록에서도 다시 읽는다
         self.poke()
 
     def run(self):
@@ -427,6 +433,57 @@ class PptWatcher(threading.Thread):
         focus = (b.presentation_key(), pos) if pos is not None else None
         idle = pos is None or time.monotonic() - self._last_change > 1.0
         self.prepper.step(b, focus, idle)
+        if self.on_deck and idle:
+            try:
+                self._publish_deck(b, focus)
+            except Exception:
+                log.exception("전체 가사 목록 준비 실패")
+
+    def _deck_text(self, b, key: str, name: str, i: int, use_ocr: bool):
+        """한 슬라이드의 최종 자막 텍스트. OCR 결과를 아직 못 받았으면 None (나중에 다시 시도)."""
+        ov = resolve_override(self.cfg.get("manual_overrides", {}), name, i)
+        if ov is not None:
+            return ov
+        k = key or None
+        shapes = b.slide_shapes(i, k)
+        text = extract_lyrics(shapes, self.cfg["font_size_ratio"])
+        if use_ocr and self.prepper.decide(b, key, i, shapes):
+            return self.ocr.lyrics(key, i)             # None = 아직 인식 중
+        return text
+
+    def _publish_deck(self, b, focus) -> None:
+        """PPT 를 열면 모든 슬라이드의 최종 가사를 한 번에 모아 서버(→ 오버레이)로 보내 미리 렌더링하게 한다."""
+        listed = getattr(self.prepper, "_list", [])
+        if focus:
+            key = focus[0]
+        elif listed:
+            key = listed[0]["key"]
+        else:
+            return
+        d = next((x for x in listed if x["key"] == key), None)
+        if d is None:
+            return
+        pub = self._deck_pub
+        if pub.get("key") != key or pub.get("mtime") != d["mtime"] or pub.get("count") != d["count"]:
+            pub = self._deck_pub = {"key": key, "mtime": d["mtime"], "count": d["count"], "texts": {}}
+        use_ocr = self.cfg.get("ocr_mode", "auto") != "off"
+        t_end = time.monotonic() + 0.03                 # 한 번에 30ms 이하로 나눠서 모은다 (COM 읽기)
+        for i in range(1, d["count"] + 1):
+            if i in pub["texts"]:
+                continue
+            if time.monotonic() > t_end:
+                return
+            t = self._deck_text(b, key, d["name"], i, use_ocr)
+            if t is None:
+                continue
+            pub["texts"][i] = t
+        if len(pub["texts"]) < d["count"]:
+            return
+        slides = [pub["texts"][i] for i in range(1, d["count"] + 1)]
+        sig = (key, tuple(slides))
+        if sig != self._deck_sent:
+            self._deck_sent = sig
+            self.on_deck({"key": key, "name": d["name"], "slides": slides})
 
     def _tick(self):
         b = self.backend

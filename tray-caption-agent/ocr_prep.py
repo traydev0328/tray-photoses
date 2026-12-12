@@ -287,7 +287,8 @@ class DeckPrepper:
                 first = [i for i in (pos, pos + 1, pos - 1) if 1 <= i <= n]
                 deck["order"] = first + [i for i in deck["order"] if i not in first]
                 deck["scan"] = 0
-            t_end = time.monotonic() + 0.015                 # 한 번에 15ms 이상 쓰지 않는다
+            show = focus is not None                             # 슬라이드쇼 중이면 전환이 최우선: 한 번에 15ms 만 사용
+            t_end = time.monotonic() + (0.015 if show else 0.4)   # 쇼 전(PPT 막 열었을 때)에는 한꺼번에 몰아서 처리
             exported = 0
             for i in deck["order"]:
                 if time.monotonic() > t_end and exported:
@@ -302,8 +303,8 @@ class DeckPrepper:
                         deck["need"][i] = False
                         continue
                     if self.decide(backend, key, i):
-                        if exported and not urgent:
-                            break                            # 내보내기는 한 번에 한 장 (전환 지연 최소화)
+                        if exported and not urgent and show:
+                            break                            # 쇼 중에는 내보내기를 한 번에 한 장 (전환 지연 최소화)
                         self._export(backend, key, deck, i, urgent)
                         exported += 1
                 except Exception:

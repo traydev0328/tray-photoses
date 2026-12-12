@@ -30,7 +30,8 @@ class AgentApp:
         # 이미지 가사 OCR: 엔진은 첫 작업 때 로드되므로 OCR 을 안 쓰면 비용이 없다
         self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_export_width", 1280))),
                            cache_path=app_dir() / "ocr_cache.json")
-        self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr)
+        self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
+                                  on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
 
     def apply_config(self, new: dict) -> None:
@@ -46,6 +47,10 @@ class AgentApp:
         self.last_snapshot = snap
         log.info("slide #%s -> %r", snap["slide_index"], snap["current"][:30])
         self.ws.send_update(snap)
+
+    def _on_deck(self, deck: dict) -> None:
+        log.info("전체 가사 %d장 준비 완료 (%s)", len(deck["slides"]), deck["name"])
+        self.ws.send_deck(deck)
 
     def _on_ppt_status(self, status: str, detail: str) -> None:
         self.ppt_status, self.ppt_detail = status, detail

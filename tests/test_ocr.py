@@ -262,3 +262,25 @@ def test_ocr_mode_off_ignores_images(image_deck, tmp_path):
     w = PptWatcher(lambda: backend, cfg, got.append, lambda s, d: None, ocr=None)
     w.start(); backend.goto(1); time.sleep(0.4); w.stop()
     assert got and got[-1]["current"] == "1/5"             # 그림 안의 가사는 못 읽고 PPT 글자(쪽번호)만 보임
+
+
+async def test_ppt_open_publishes_whole_deck_once(image_deck, tmp_path, engine):
+    """PPT 를 열면(쇼 시작 전) 모든 슬라이드의 최종 가사가 한 번에 모여 on_deck 으로 전달된다 (오버레이 사전 렌더링용)."""
+    from ocr_prep import OcrPrep
+    from ppt_watcher import PptWatcher, PptxBackend
+    cfg = {"font_size_ratio": 0.8, "poll_interval_sec": 0.05, "ppt_retry_sec": 0.2, "manual_overrides": {},
+           "ocr_mode": "auto", "ocr_height_ratio": 0.6, "ocr_min_conf": 0.5, "ocr_text_min_pt": 28, "ocr_export_width": 1280}
+    backend = PptxBackend(str(image_deck))
+    ocr = OcrPrep(cfg, engine=engine, cache_path=tmp_path / "ocr_cache.json")
+    decks = []
+    w = PptWatcher(lambda: backend, cfg, lambda s: None, lambda s, d: None, ocr=ocr, on_deck=decks.append)
+    w.start()
+    assert await wait_for(lambda: decks, timeout=40), ocr.status()
+    d = decks[0]
+    assert len(d["slides"]) == backend.slide_count()
+    assert d["slides"][0].replace(" ", "") == "내가누려왔던모든것들이\n내가지나왔던모든시간이"
+    assert "주의 은혜 이곳에 가득해" in d["slides"][1]
+    assert all(d["slides"][i] for i in (0, 2, 3, 4))
+    await asyncio.sleep(1.0)
+    assert len(decks) == 1                                  # 같은 내용은 다시 보내지 않는다
+    w.stop(); ocr.stop()
