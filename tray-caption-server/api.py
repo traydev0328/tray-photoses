@@ -14,7 +14,7 @@ from server_settings import CONFIG_KEYS, app_dir, config_path, save_config
 from styles import DEFAULT_STYLE
 
 log = logging.getLogger("tray-caption-server.api")
-VERSION = "1.1.0"
+VERSION = "1.0.0"
 LIVE_KEYS = {"heartbeat_timeout_sec", "auth_token", "allow_remote_override", "review_mode"}     # 재시작 없이 즉시 반영
 RESTART_KEYS = {"host", "port", "log_level"}
 

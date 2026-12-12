@@ -249,7 +249,7 @@ def _ink_mask(gray):
     return dark if dark.mean() <= 0.5 else ~dark
 
 
-def merge_rows_by_ink(lines: list[OcrLine], image, gap_h: float = 0.2, redo=None) -> list[OcrLine]:
+def merge_rows_by_ink(lines: list[OcrLine], image, gap_h: float = 0.16, redo=None) -> list[OcrLine]:
     """같은 줄의 상자들을 한 줄로 합치고, 글자 상자 중심 사이에 잉크가 비어 있는 틈(줄 높이의 gap_h 배 이상)이 있으면 공백을 넣는다.
     인식 모델은 띄어쓰기를 자주 빠뜨리거나 잘못 넣으므로 모델의 공백은 쓰지 않는다."""
     import numpy as np

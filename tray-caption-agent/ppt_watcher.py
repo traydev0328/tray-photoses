@@ -447,6 +447,8 @@ class PptWatcher(threading.Thread):
                 self._set_status("error", str(e))
                 self._halt.wait(retry)
                 continue
+            if self._status == "no_slideshow" and (self.ocr is None or self.ocr.pending() == 0):
+                poll = max(poll, 1.0)   # 슬라이드쇼도 없고 OCR 할 일도 없으면 느긋하게 (시작/전환은 COM 이벤트가 즉시 깨운다)
             self._wake.wait(poll)       # 이벤트가 오면 즉시 깨어남, 아니면 poll 주기로 폴링
             self._wake.clear()
         if self.backend:

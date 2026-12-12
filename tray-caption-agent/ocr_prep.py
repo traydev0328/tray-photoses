@@ -173,10 +173,18 @@ class OcrPrep:
                 self.engine.load()
                 t0 = time.perf_counter()
                 self.state = "working"
-                lines = self.engine.recognize(png)
-                from PIL import Image
-                with Image.open(png) as im:
-                    w, h = im.size
+                import hashlib
+                with open(png, "rb") as fh:
+                    hk = "h:" + hashlib.md5(fh.read()).hexdigest() + "|" + getattr(self.engine, "name", "x")
+                hit = self.cached(hk)                         # 다른 PPT/다른 슬라이드라도 그림이 똑같으면 OCR 생략
+                if hit:
+                    lines, w, h = hit
+                else:
+                    lines = self.engine.recognize(png)
+                    from PIL import Image
+                    with Image.open(png) as im:
+                        w, h = im.size
+                    self._disk[hk] = {"lines": [l.to_json() for l in lines], "w": w, "h": h, "t": time.time()}
                 dt = (time.perf_counter() - t0) * 1000
                 self.last_ms = dt
                 self.times = (self.times + [dt])[-50:]

@@ -5,7 +5,7 @@
 [Setup]
 AppId={{7D3B6C0E-5A41-4C7E-9F0B-3A6F1D2C8E41}
 AppName={#AppName}
-AppVersion=1.1.0
+AppVersion=1.0.0
 DefaultDirName={autopf}\TRAY CAPTION Agent
 DefaultGroupName={#AppName}
 OutputDir=Output

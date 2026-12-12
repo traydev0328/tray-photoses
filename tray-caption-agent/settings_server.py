@@ -15,7 +15,7 @@ import tailscale_util
 from agent_settings import app_dir, resource_dir, save_config, validate_config
 
 log = logging.getLogger("tray-caption-agent.ui")
-VERSION = "1.1.0"
+VERSION = "1.0.0"
 
 
 def http_base(ws_url: str) -> str:
