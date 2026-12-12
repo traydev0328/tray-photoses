@@ -24,7 +24,8 @@ class AgentApp:
         self.cfg = cfg
         self.ppt_status, self.ppt_detail = "no_powerpoint", "PowerPoint 대기"
         self.ws = WsClient(cfg["server_url"], cfg.get("auth_token", ""), cfg["heartbeat_sec"],
-                           on_status=lambda c: None)
+                           on_status=lambda c: None,
+                           on_command=lambda c: self.watcher.command(c))
         from ocr_engine import RapidOcrEngine
         from ocr_prep import OcrPrep
         # 이미지 가사 OCR: 엔진은 첫 작업 때 로드되므로 OCR 을 안 쓰면 비용이 없다

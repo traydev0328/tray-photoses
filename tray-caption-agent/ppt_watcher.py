@@ -151,6 +151,15 @@ class ComBackend:
         pres.Slides(i).Export(path, "PNG", int(width), height)
         return int(width), height
 
+    def step(self, cmd: str) -> bool:
+        """컨트롤 덱 명령: next / prev / first / last (슬라이드쇼 중일 때만)."""
+        w = self._show()
+        if not w:
+            return False
+        v = w.View
+        {"next": v.Next, "prev": v.Previous, "first": v.First, "last": v.Last}[cmd]()
+        return True
+
     def slide_count(self):
         w = self._show()
         return w.Presentation.Slides.Count if w else 0
@@ -267,6 +276,13 @@ class PptxBackend:
         self.position = i
         self._cb()
 
+    def step(self, cmd: str) -> bool:
+        n = self.slide_count()
+        if self.position is None or not n:
+            return False
+        self.goto({"next": min(n, self.position + 1), "prev": max(1, self.position - 1), "first": 1, "last": n}[cmd])
+        return True
+
     def slide_shapes(self, i, key=None):
         out: list[ShapeText] = []
         self._collect(self.prs.slides[i - 1].shapes, out)
@@ -307,6 +323,8 @@ class PptWatcher(threading.Thread):
             self.prepper = DeckPrepper(ocr, cfg)
             ocr.on_ready = self._ocr_ready
         self._dirty_slides: set[int] = set()
+        from collections import deque
+        self._cmds = deque(maxlen=20)
         self.on_deck = on_deck                           # 전체 가사 목록(미리 렌더링용) 전달
         self._deck_pub: dict = {}
         self._deck_sent = None
@@ -329,6 +347,12 @@ class PptWatcher(threading.Thread):
 
     def poke(self):
         self._wake.set()
+
+    def command(self, cmd: str) -> None:
+        """다른 스레드(웹소켓)에서 호출: PowerPoint(COM)는 감시 스레드에서만 만져야 하므로 큐에 넣고 깨운다."""
+        if cmd in ("next", "prev", "first", "last"):
+            self._cmds.append(cmd)
+            self.poke()
 
     def _set_status(self, s: str, detail: str = ""):
         if s != self._status:
@@ -404,6 +428,13 @@ class PptWatcher(threading.Thread):
                     continue
             try:
                 self.backend.pump()
+                while self._cmds:
+                    c = self._cmds.popleft()
+                    try:
+                        if hasattr(self.backend, "step") and not self.backend.step(c):
+                            log.info("명령 %s 무시됨 (슬라이드쇼 아님)", c)
+                    except Exception:
+                        log.exception("컨트롤 덱 명령 실패: %s", c)
                 self._tick()
                 self._prep()
             except Exception as e:
@@ -451,6 +482,19 @@ class PptWatcher(threading.Thread):
             return self.ocr.lyrics(key, i)             # None = 아직 인식 중
         return text
 
+    def _flags(self, b, key: str, i: int) -> list[str]:
+        """OCR 로 읽은 슬라이드의 1단(자동) 검수 의심 사유. 일반 텍스트 슬라이드는 항상 통과."""
+        if self.ocr is None or self.prepper is None or self.cfg.get("ocr_mode", "auto") == "off":
+            return []
+        try:
+            if resolve_override(self.cfg.get("manual_overrides", {}), b.presentation_name(), i) is not None:
+                return []
+            if not self.prepper.decide(b, key, i):
+                return []
+            return self.ocr.flags(key, i) or []
+        except Exception:
+            return []
+
     def _publish_deck(self, b, focus) -> None:
         """PPT 를 열면 모든 슬라이드의 최종 가사를 한 번에 모아 서버(→ 오버레이)로 보내 미리 렌더링하게 한다."""
         listed = getattr(self.prepper, "_list", [])
@@ -477,13 +521,15 @@ class PptWatcher(threading.Thread):
             if t is None:
                 continue
             pub["texts"][i] = t
+            pub.setdefault("flags", {})[i] = self._flags(b, key, i)
         if len(pub["texts"]) < d["count"]:
             return
         slides = [pub["texts"][i] for i in range(1, d["count"] + 1)]
-        sig = (key, tuple(slides))
+        sig = (key, tuple(slides), tuple(tuple(pub.get("flags", {}).get(i, [])) for i in range(1, d["count"] + 1)))
         if sig != self._deck_sent:
             self._deck_sent = sig
-            self.on_deck({"key": key, "name": d["name"], "slides": slides})
+            flags = [pub.get("flags", {}).get(i, []) for i in range(1, d["count"] + 1)]
+            self.on_deck({"key": key, "name": d["name"], "slides": slides, "flags": flags})
 
     def _tick(self):
         b = self.backend
@@ -509,5 +555,9 @@ class PptWatcher(threading.Thread):
         self._last_key = key
         self._last_change = time.monotonic()
         self.snapshot_count += 1
+        try:
+            fl = self._flags(b, b.presentation_key() if hasattr(b, "presentation_key") else "", pos)
+        except Exception:
+            fl = []
         self.on_snapshot({"current": cur, "prev": prev, "next": nxt,
-                          "slide_index": pos, "presentation": pres})
+                          "slide_index": pos, "presentation": pres, "review": {"flags": fl}})

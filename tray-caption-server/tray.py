@@ -28,6 +28,7 @@ def run_tray(app, url):
     icon.menu = pystray.Menu(
         pystray.MenuItem(status_text, None, enabled=False),
         pystray.MenuItem("설정 열기 (디자인·연결·서버)", lambda: open_window(url + "/settings"), default=True),
+        pystray.MenuItem("컨트롤 덱 열기 (자막 끄기·검수)", lambda: open_window(url + "/deck")),
         pystray.MenuItem("모니터 열기", lambda: open_window(url + "/monitor")),
         pystray.MenuItem("오버레이 주소 복사용 열기", lambda: webbrowser.open(url + "/overlay")),
         pystray.MenuItem("로그 폴더 열기", lambda: os.startfile(app_dir() / "logs")),

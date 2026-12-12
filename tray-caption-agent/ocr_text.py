@@ -86,7 +86,7 @@ def _is_text_like(t: str) -> bool:
     return len(_WORDCH.findall(t)) >= max(1, (len(t.replace(" ", "")) + 1) // 2)
 
 
-def select_lyrics(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_conf: float = 0.5,
+def select_rows(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_conf: float = 0.5,
                   min_h_frac: float = 0.02, image_w: float | None = None) -> str:
     """lines -> 가사 문자열(줄바꿈 구분). ratio: 가장 큰 글자 줄 높이의 이 비율 이상만 채택.
 
@@ -100,7 +100,7 @@ def select_lyrics(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_
             continue
         kept.append(OcrLine(t, ln.x, ln.y, ln.w, ln.h, ln.conf, ln.ink0, ln.ink1, ln.cw, ln.chars, ln.spaced))
     if not kept:
-        return ""
+        return []
     rows = group_rows(kept)
     heights = [max(l.h for l in r) for r in rows]
     solid = [h for r, h in zip(rows, heights)
@@ -114,6 +114,35 @@ def select_lyrics(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_
         return ((cy < 0.09 * image_h or cy > 0.91 * image_h) and h < 0.9 * ref
                 and (image_w is None or width < 0.4 * image_w))
 
-    out = [clean_line(row_text(r)) for r, h in zip(rows, heights) if h >= thr and not furniture(r, h)
-           and len(_WORDCH.findall(row_text(r))) >= 2]
-    return "\n".join(t for t in out if t)
+    return [(clean_line(row_text(r)), min(l.conf for l in r)) for r, h in zip(rows, heights)
+            if h >= thr and not furniture(r, h) and len(_WORDCH.findall(row_text(r))) >= 2]
+
+
+def select_lyrics(*a, **k) -> str:
+    return "\n".join(t for t, _ in select_rows(*a, **k) if t)
+
+
+_ODD = re.compile(r"[^가-힣0-9\s.,!?'\"~:;()\-·…’‘“”]")
+
+
+def review_flags(rows: list[tuple[str, float]], strict_conf: float = 0.9) -> list[str]:
+    """1단 자동 검수: OCR 가사에서 사람이 확인해야 할 의심 사유 (비어 있으면 통과)."""
+    flags: list[str] = []
+    texts = [t for t, _ in rows if t]
+    if not texts:
+        return ["가사 없음"]
+    cmin = min(c for _, c in rows)
+    if cmin < strict_conf:
+        flags.append(f"신뢰도 낮음 {cmin:.0%}")
+    joined = "".join(texts)
+    if _ODD.search(joined):
+        flags.append("이상한 글자")
+    if len(joined.replace(" ", "")) < 4:
+        flags.append("너무 짧음")
+    if len(texts) > 4:
+        flags.append("줄 수 많음")
+    if len(texts) > 1 and min(len(t.replace(" ", "")) for t in texts) < 3:
+        flags.append("짧은 줄")
+    if len(joined.replace(" ", "")) > 80:
+        flags.append("너무 김")
+    return flags

@@ -98,6 +98,8 @@ class RapidOcrEngine:
                 "Rec.ocr_version": OCRVersion.PPOCRV5, "Global.use_cls": False,
                 "Global.log_level": "error",
             }
+            if not self.threads:                       # 방송 중 PowerPoint/OBS 가 쓸 CPU 를 남겨 둔다 (코어의 절반, 최소 1)
+                self.threads = max(1, (os.cpu_count() or 2) // 2)
             if self.threads:
                 params["EngineConfig.onnxruntime.intra_op_num_threads"] = self.threads
             self._eng = RapidOCR(params=params)

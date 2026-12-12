@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>TRAY CAPTION 컨트롤 덱</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#0b0d10; --card:#14171c; --line:#252a32; --fg:#eef1f5; --dim:#8b94a1; --ok:#2ecc71; --bad:#ff4d4f; --warn:#f5a623; --acc:#6ea8ff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:Pretendard,"Noto Sans KR","Malgun Gothic",sans-serif; user-select:none; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { margin:0; font-size:15px; letter-spacing:.14em; } header h1 span { color:var(--acc); }
+  .grow { flex:1; }
+  .pill { display:flex; align-items:center; gap:7px; padding:5px 12px; border:1px solid var(--line); border-radius:999px; font-size:13px; color:var(--dim); background:var(--card); }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--bad); } .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); }
+  main { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:14px; padding:14px 20px; max-width:1500px; margin:0 auto; }
+  @media (max-width:900px){ main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .card h2 { margin:0 0 10px; font-size:12px; color:var(--dim); letter-spacing:.12em; font-weight:600; }
+  .live { font-size:clamp(22px,3.4vw,40px); font-weight:800; line-height:1.4; white-space:pre-line; min-height:2.8em; }
+  .live.off { opacity:.35; text-decoration:line-through; }
+  .live.empty { color:#4a515c; font-weight:600; text-decoration:none; }
+  .nxt { color:#9aa4b2; font-size:clamp(14px,1.8vw,20px); white-space:pre-line; margin-top:8px; min-height:2.6em; }
+  .badges { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .b { font-size:12px; padding:3px 10px; border-radius:6px; border:1px solid var(--line); color:var(--dim); }
+  .b.red { background:#7a2b2e; color:#fff; border-color:#a33; } .b.yel { background:var(--warn); color:#111; border-color:var(--warn); }
+  .b.grn { background:#1f5f3a; color:#fff; border-color:#2a8; } .b.blu { background:#244a86; color:#fff; border-color:#4a7ad0; }
+  .pad { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .btn { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:84px;
+         border:1px solid var(--line); border-radius:12px; background:#1c2128; color:var(--fg); font:inherit; font-size:15px; font-weight:700; cursor:pointer; transition:transform .05s, background .15s; }
+  .btn:active { transform:scale(.96); } .btn:hover { background:#232a33; }
+  .btn small { font-weight:500; color:var(--dim); font-size:11px; }
+  .btn kbd { position:absolute; top:6px; right:8px; font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:4px; padding:0 5px; background:#12151a; }
+  .btn.on { background:#7a2b2e; border-color:#c44; } .btn.on.blue { background:#244a86; border-color:#4a7ad0; }
+  .btn.go { background:#1f5f3a; border-color:#2a8; } .btn.go:hover { background:#25744a; }
+  .btn.big { grid-column:span 3; min-height:96px; font-size:20px; }
+  .rv { max-height:46vh; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+  .it { display:grid; grid-template-columns:34px 1fr auto; gap:8px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:#171b21; cursor:pointer; }
+  .it.cur { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc) inset; }
+  .it .n { color:var(--dim); font-variant-numeric:tabular-nums; } .it .t { white-space:pre-line; font-size:14px; line-height:1.35; }
+  .it .fl { font-size:11px; color:var(--warn); margin-top:2px; }
+  .it.flag { border-color:#8a5a14; background:#211a0e; } .it.approved { border-color:#1f5f3a; } .it.corrected { border-color:#4a7ad0; }
+  .mini { font-size:12px; padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:#20262e; color:var(--fg); cursor:pointer; }
+  dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:14px; width:min(640px,92vw); }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  textarea { width:100%; height:150px; background:#0e1115; color:var(--fg); border:1px solid var(--line); border-radius:10px; padding:10px; font:inherit; font-size:20px; line-height:1.4; user-select:text; }
+  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:#222a33; border:1px solid var(--line); padding:9px 18px; border-radius:10px; opacity:0; transition:.2s; pointer-events:none; }
+  .toast.show { opacity:1; } select { background:#20262e; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:5px 8px; font:inherit; font-size:13px; }
+  table.keys { width:100%; border-collapse:collapse; font-size:14px; } table.keys td { padding:5px 4px; border-bottom:1px solid var(--line); }
+  table.keys kbd { border:1px solid var(--line); border-radius:5px; padding:1px 8px; background:#12151a; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TRAY <span>CAPTION</span> · 컨트롤 덱</h1>
+  <span class="pill"><i class="dot" id="dConn"></i><span id="tConn">연결 중…</span></span>
+  <span class="pill" id="pSlide">슬라이드 –</span>
+  <span class="grow"></span>
+  <span class="pill">검수 <select id="selMode"><option value="off">끔</option><option value="warn">경고만</option><option value="strict">엄격(승인 전 송출 안 함)</option></select></span>
+  <button class="mini" id="btnKeys">⌨ 단축키</button>
+  <a class="mini" href="/monitor" style="text-decoration:none">모니터</a>
+  <a class="mini" href="/settings" style="text-decoration:none">설정</a>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>지금 송출 중</h2>
+      <div class="live empty" id="live">–</div>
+      <div class="nxt" id="nxt"></div>
+      <div class="badges" id="badges"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>컨트롤</h2>
+      <div class="pad">
+        <button class="btn big" id="bHide" data-act="toggle_hide"><span id="tHide">자막 끄기</span><small>자막 켜기/끄기</small><kbd data-k="hide">E</kbd></button>
+        <button class="btn" data-act="prev">◀ 이전<small>슬라이드</small><kbd data-k="prev">←</kbd></button>
+        <button class="btn" id="bFreeze" data-act="toggle_freeze">❄ 고정<small>화면 유지</small><kbd data-k="freeze">F</kbd></button>
+        <button class="btn" data-act="next">다음 ▶<small>슬라이드</small><kbd data-k="next">→</kbd></button>
+        <button class="btn go" id="bOk" data-act="approve">✔ 승인<small>현재 가사 확정</small><kbd data-k="approve">A</kbd></button>
+        <button class="btn" id="bEdit">✎ 수정<small>가사 고쳐서 송출</small><kbd data-k="edit">X</kbd></button>
+        <button class="btn" data-act="reconnect">⟳ 재연결<small>에이전트</small><kbd data-k="reconnect">R</kbd></button>
+        <button class="btn" data-act="first">⏮ 처음<small>슬라이드 1</small><kbd data-k="first">Home</kbd></button>
+        <button class="btn" data-act="last">끝 ⏭<small>마지막</small><kbd data-k="last">End</kbd></button>
+        <button class="btn" data-act="reload_overlay">↻ 오버레이<small>새로고침</small><kbd data-k="reload">Q</kbd></button>
+      </div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>2단 검수 · <span id="rvSum">–</span></h2>
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      <button class="mini" id="bAll">의심 슬라이드 모두 승인</button>
+      <button class="mini" id="bRefresh">새로고침</button>
+    </div>
+    <div class="rv" id="rv"></div>
+  </section>
+</main>
+<dialog id="dlg">
+  <h2 style="margin:0 0 10px;font-size:15px">가사 수정 <small style="color:var(--dim)">— 같은 가사가 다시 나오면 자동 적용됩니다</small></h2>
+  <textarea id="ta"></textarea>
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+    <button class="mini" id="eCancel">취소 (Esc)</button><button class="mini" id="eUndo">수정 취소(원본으로)</button>
+    <button class="btn go" id="eSave" style="min-height:40px;padding:0 18px">저장하고 송출 (Ctrl+Enter)</button>
+  </div>
+</dialog>
+<dialog id="dlgKeys">
+  <h2 style="margin:0 0 10px;font-size:15px">단축키 (키를 눌러 바꾸기)</h2>
+  <table class="keys" id="keyTbl"></table>
+  <p style="color:var(--dim);font-size:12px">이 페이지가 열려 있고 선택된 상태에서 동작합니다. 창이 가려져도 쓰려면 Stream Deck / Companion 의 "HTTP 요청"으로
+  <code>POST /api/ctl</code> <code>{"action":"toggle_hide"}</code> 를 호출하세요 (원격 PC 에서는 설정의 "원격 조작 허용"이 필요).</p>
+  <div style="text-align:right"><button class="mini" id="kClose">닫기</button> <button class="mini" id="kReset">기본값</button></div>
+</dialog>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const ACTIONS = { hide:"toggle_hide", freeze:"toggle_freeze", prev:"prev", next:"next", first:"first", last:"last", approve:"approve", reconnect:"reconnect", reload:"reload_overlay" };
+const LABEL = { hide:"자막 끄기/켜기", freeze:"고정", prev:"이전 슬라이드", next:"다음 슬라이드", first:"처음", last:"끝", approve:"승인", edit:"수정", reconnect:"재연결", reload:"오버레이 새로고침" };
+const DEF = { hide:"e", freeze:"f", prev:"ArrowLeft", next:"ArrowRight", first:"Home", last:"End", approve:"a", edit:"x", reconnect:"r", reload:"q" };
+let keys = Object.assign({}, DEF, JSON.parse(localStorage.tcDeckKeys || "{}"));
+const show = (k) => ({ ArrowLeft:"←", ArrowRight:"→", ArrowUp:"↑", ArrowDown:"↓", " ":"Space" }[k] || (k.length === 1 ? k.toUpperCase() : k));
+function paintKeys() { document.querySelectorAll("kbd[data-k]").forEach((e) => e.textContent = show(keys[e.dataset.k])); }
+let st = {}, rv = null, tt = 0;
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 1600); }
+async function post(url, body) {
+  try { const r = await fetch(url, { method:"POST", headers:{ "Content-Type":"application/json", "X-Tray":"1" }, body:JSON.stringify(body || {}) });
+        if (!r.ok) { toast("실패: " + (await r.text()).slice(0, 80)); return null; } return await r.json(); }
+  catch (e) { toast("서버에 연결할 수 없습니다"); return null; }
+}
+async function act(a) {
+  const r = await post("/api/ctl", { action:a });
+  if (!r) return; if (r.ok === false) toast(r.error || "실패");
+  else if (a === "toggle_hide") toast(r.hidden ? "자막 꺼짐" : "자막 켜짐");
+  else if (a === "toggle_freeze") toast(r.frozen ? "자막 고정" : "고정 해제");
+  else if (a === "approve") toast("승인했습니다");
+}
+document.querySelectorAll("[data-act]").forEach((b) => b.onclick = () => act(b.dataset.act));
+function paint() {
+  const rvw = st.review || {}, on = !st.hidden;
+  $("live").textContent = st.current || "–"; $("live").className = "live" + (!st.current ? " empty" : st.hidden ? " off" : "");
+  const held = rvw.held;
+  if (held) { $("live").textContent = "⏸ 검수 대기 — 아래 가사를 승인하거나 수정하세요\n" + (st.agent_current || ""); $("live").className = "live"; }
+  $("nxt").textContent = st.next ? "다음: " + st.next : "";
+  $("tHide").textContent = st.hidden ? "자막 켜기" : "자막 끄기"; $("bHide").classList.toggle("on", !!st.hidden);
+  $("bFreeze").classList.toggle("on", !!st.frozen); $("bFreeze").classList.add("blue");
+  $("dConn").className = "dot " + (st.connected ? "ok" : "warn"); $("tConn").textContent = st.connected ? "에이전트 연결됨" : "에이전트 끊김 (마지막 자막 유지)";
+  $("pSlide").textContent = "슬라이드 " + (st.slide_index ?? "–");
+  const b = []; const S = rvw.status || "ok";
+  if (st.hidden) b.push(["red", "자막 꺼짐"]); if (st.frozen) b.push(["blu", "고정됨"]); if (st.overridden) b.push(["yel", "수동 교체"]);
+  if (S === "flag") b.push([held ? "red" : "yel", held ? "검수 대기(송출 안 함)" : "검수 필요"]);
+  if (S === "approved") b.push(["grn", "승인됨"]); if (S === "corrected") b.push(["blu", "수정본 적용"]);
+  (rvw.flags || []).forEach((f) => b.push(["yel", "⚠ " + f]));
+  $("badges").innerHTML = b.map(([c, t]) => `<span class="b ${c}">${t.replace(/</g, "&lt;")}</span>`).join("");
+  $("bOk").style.opacity = (S === "flag") ? 1 : .55;
+  if (rv && st.review && rv.current && rv.current.hash !== st.review.hash) loadRv();
+}
+async function loadRv() {
+  try { rv = await (await fetch("/api/review")).json(); } catch (e) { return; }
+  $("selMode").value = rv.mode;
+  const sl = rv.slides, f = sl.filter((x) => x.status === "flag").length;
+  $("rvSum").textContent = sl.length ? `의심 ${f}장 / 전체 ${sl.length}장${rv.deck ? " · " + rv.deck : ""}` : "PPT 를 열면 목록이 나타납니다";
+  $("rv").innerHTML = sl.map((x) => `<div class="it ${x.status === "flag" ? "flag" : x.status} ${x.index === st.slide_index ? "cur" : ""}" data-h="${x.hash}" data-i="${x.index}">
+    <span class="n">${x.index}</span><div><div class="t"></div>${x.flags.length ? `<div class="fl">⚠ ${x.flags.join(" · ")}</div>` : ""}</div>
+    <span style="display:flex;gap:6px">${x.status === "flag" ? `<button class="mini" data-ok="${x.hash}">승인</button>` : x.status === "approved" ? '<span class="b grn">승인</span>' : x.status === "corrected" ? '<span class="b blu">수정됨</span>' : ""}<button class="mini" data-ed="${x.index}">✎</button></span></div>`).join("");
+  [...$("rv").children].forEach((el, i) => el.querySelector(".t").textContent = sl[i].text || "(비어 있음)");
+  $("rv").querySelectorAll("[data-ok]").forEach((b) => b.onclick = async (e) => { e.stopPropagation(); await post("/api/review/approve", { hash:b.dataset.ok }); loadRv(); });
+  $("rv").querySelectorAll("[data-ed]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); openEdit(sl[+b.dataset.ed - 1]); });
+}
+$("bAll").onclick = async () => { const r = await post("/api/review/approve", { all_flagged:true }); if (r) { toast(r.approved + "장 승인"); loadRv(); } };
+$("bRefresh").onclick = loadRv;
+$("selMode").onchange = async () => { const r = await fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json", "X-Tray":"1" }, body:JSON.stringify({ review_mode:$("selMode").value }) }); toast(r.ok ? "검수 방식 변경" : "변경 실패 (설정 권한 확인)"); loadRv(); };
+let editTarget = null;
+function openEdit(it) { editTarget = it || { hash:(st.review || {}).hash, original:st.agent_current, text:st.current }; if (!editTarget.hash) return toast("수정할 가사가 없습니다"); $("ta").value = editTarget.text || ""; $("dlg").showModal(); $("ta").focus(); }
+$("bEdit").onclick = () => openEdit();
+$("eCancel").onclick = () => $("dlg").close();
+$("eSave").onclick = async () => { const r = await post("/api/review/correct", { hash:editTarget.hash, text:$("ta").value }); if (r) { toast("수정본 저장·송출"); $("dlg").close(); loadRv(); } };
+$("eUndo").onclick = async () => { await post("/api/review/undo", { hash:editTarget.hash }); toast("원본으로 되돌림"); $("dlg").close(); loadRv(); };
+$("ta").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("eSave").click(); } e.stopPropagation(); };
+// 단축키
+let remap = null;
+function keyTable() {
+  $("keyTbl").innerHTML = Object.keys(LABEL).map((k) => `<tr><td>${LABEL[k]}</td><td style="text-align:right"><kbd data-r="${k}">${show(keys[k])}</kbd></td></tr>`).join("");
+  $("keyTbl").querySelectorAll("kbd").forEach((e) => e.onclick = () => { remap = e.dataset.r; e.textContent = "키를 누르세요…"; });
+}
+$("btnKeys").onclick = () => { keyTable(); $("dlgKeys").showModal(); };
+$("kClose").onclick = () => $("dlgKeys").close();
+$("kReset").onclick = () => { keys = Object.assign({}, DEF); localStorage.tcDeckKeys = "{}"; keyTable(); paintKeys(); };
+addEventListener("keydown", (e) => {
+  if (remap) { e.preventDefault(); if (e.key !== "Escape") { keys[remap] = e.key.length === 1 ? e.key.toLowerCase() : e.key; localStorage.tcDeckKeys = JSON.stringify(keys); } remap = null; keyTable(); paintKeys(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const name = Object.keys(keys).find((n) => keys[n] === k); if (!name) return;
+  e.preventDefault(); if (e.repeat) return;
+  if (name === "edit") openEdit(); else act(ACTIONS[name]);
+});
+// 실시간 상태
+let wsr = 0;
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/client`);
+  ws.onopen = () => { wsr = 0; loadRv(); };
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "state") { const prevH = (st.review || {}).hash; st = m; paint(); if ((m.review || {}).hash !== prevH) loadRv(); } };
+  ws.onclose = () => { $("dConn").className = "dot"; $("tConn").textContent = "서버 연결 끊김 — 다시 연결 중…"; setTimeout(connect, Math.min(1000 * ++wsr, 3000)); };
+}
+paintKeys(); connect();
+</script>
+</body>
+</html>

@@ -24,6 +24,7 @@ DEFAULTS = {
     "heartbeat_timeout_sec": 5.0,
     "auth_token": "",
     "allow_remote_override": False,
+    "review_mode": "warn",           # off | warn | strict  (2단 검수)
     "log_level": "INFO",
 }
 

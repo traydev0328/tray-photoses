@@ -303,3 +303,30 @@ def test_real_slide_spacing_and_missing_word_recovery(engine, width):
             kept = [l for l in raw if l.text != drop]
             got = select_lyrics(merge_rows_by_ink(kept, a, redo=engine._redo_crop), a.shape[0], image_w=a.shape[1])
             assert got == want, (drop, got)
+
+
+async def test_control_deck_command_steps_slides_and_snapshot_has_review(image_deck, tmp_path, engine):
+    """컨트롤 덱 명령(next/prev/first/last)이 감시 스레드에서 실행되고, 스냅샷에 1단 검수 사유(flags)가 실린다."""
+    from ocr_prep import OcrPrep
+    from ppt_watcher import PptWatcher, PptxBackend
+    cfg = {"font_size_ratio": 0.8, "poll_interval_sec": 0.05, "ppt_retry_sec": 0.2, "manual_overrides": {},
+           "ocr_mode": "auto", "ocr_height_ratio": 0.6, "ocr_min_conf": 0.5, "ocr_text_min_pt": 28, "ocr_export_width": 1280,
+           "review_min_conf": 0.99999}                      # 거의 모든 OCR 슬라이드가 의심으로 표시되게
+    backend = PptxBackend(str(image_deck))
+    ocr = OcrPrep(cfg, engine=engine, cache_path=tmp_path / "ocr_cache.json")
+    got = []
+    w = PptWatcher(lambda: backend, cfg, got.append, lambda s, d: None, ocr=ocr)
+    w.start()
+    key = backend.presentation_key()
+    assert await wait_for(lambda: all(ocr.get(key, i) is not None for i in (1, 3, 4, 5)))
+    backend.goto(1)
+    assert await wait_for(lambda: got and got[-1]["slide_index"] == 1)
+    assert got[-1]["review"]["flags"]                         # OCR 슬라이드: 의심 사유 포함
+    w.command("next")
+    assert await wait_for(lambda: got[-1]["slide_index"] == 2)
+    assert got[-1]["review"]["flags"] == []                   # 일반 텍스트 슬라이드는 항상 통과
+    w.command("last")
+    assert await wait_for(lambda: got[-1]["slide_index"] == backend.slide_count())
+    w.command("prev"); w.command("first")
+    assert await wait_for(lambda: got[-1]["slide_index"] == 1)
+    w.stop(); ocr.stop()

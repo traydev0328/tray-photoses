@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from ocr_text import OcrLine, select_lyrics
+from ocr_text import OcrLine, review_flags, select_lyrics, select_rows
 from text_extractor import extract_lyrics
 
 log = logging.getLogger("tray-caption-agent.ocr")
@@ -39,6 +39,19 @@ def need_ocr(mode: str, info: dict, shapes: list, ratio: float, text_min_pt: flo
     maxpt = max(sizes) if sizes else 0.0
     weak = (not text) or (maxpt and maxpt < text_min_pt)
     return bool(weak and (pic >= 0.15 or info.get("shapes", 0) > 0 and not text))
+
+
+def _lower_priority() -> None:
+    """OCR 스레드를 '보통 이하' 우선순위로: 방송 중 PowerPoint/OBS 가 항상 먼저 CPU 를 받게 한다 (Windows 만)."""
+    import sys
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.SetThreadPriority(k.GetCurrentThread(), -1)       # THREAD_PRIORITY_BELOW_NORMAL
+    except Exception:
+        pass
 
 
 class OcrPrep:
@@ -109,6 +122,16 @@ class OcrPrep:
         return select_lyrics(lines, h, float(self.cfg.get("ocr_height_ratio", 0.6)),
                              float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
 
+    def flags(self, key: str, idx: int) -> list[str] | None:
+        """1단 자동 검수 의심 사유 (OCR 슬라이드만). 아직 준비 안 됐으면 None."""
+        r = self.get(key, idx)
+        if r is None:
+            return None
+        lines, w, h = r
+        rows = select_rows(lines, h, float(self.cfg.get("ocr_height_ratio", 0.6)),
+                           float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
+        return review_flags(rows, float(self.cfg.get("review_min_conf", 0.9)))
+
     def forget(self, key: str) -> None:
         with self._lock:
             for k in [k for k in self._res if k[0] == key]:
@@ -130,6 +153,7 @@ class OcrPrep:
         self._queued.add((key, idx))
 
     def _run(self) -> None:
+        _lower_priority()
         while not self._halt.is_set():
             try:
                 prio, _, key, idx, png, ck = self._q.get(timeout=0.5)

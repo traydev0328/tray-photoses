@@ -35,12 +35,13 @@ class WsClient(threading.Thread):
 
     def __init__(self, url: str, token: str = "", heartbeat: float = 1.0,
                  on_status: Callable[[bool], None] | None = None,
-                 max_backoff: float = 15.0):
+                 max_backoff: float = 15.0, on_command: Callable[[str], None] | None = None):
         super().__init__(daemon=True, name="ws-client")
         self.url = self.build_url(url, token)
         self.heartbeat = heartbeat
         self.on_status = on_status or (lambda c: None)
         self.max_backoff = max_backoff
+        self.on_command = on_command or (lambda c: None)
         self.connected = False
         self.sent_count = 0
         self._last: dict | None = None
@@ -124,6 +125,9 @@ class WsClient(threading.Thread):
                             try:
                                 msg = json.loads(raw)
                             except ValueError:
+                                continue
+                            if msg.get("type") == "cmd" and isinstance(msg.get("cmd"), str):
+                                self.on_command(msg["cmd"])
                                 continue
                             if msg.get("type") == "reconnect":
                                 log.info("서버가 재연결을 요청함")
