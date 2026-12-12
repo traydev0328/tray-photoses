@@ -20,6 +20,7 @@ from aiohttp import WSMsgType, web
 import api
 from routes_static import setup_static
 from server_settings import app_dir, load_config, resource_dir
+from review import ReviewStore, text_hash
 from state import CaptionState
 from styles import StyleStore
 
@@ -53,14 +54,42 @@ def same_origin(request: web.Request) -> bool:
 class Hub:
     """상태 + 브라우저 클라이언트 + 에이전트 연결을 묶어 관리."""
 
-    def __init__(self, cfg: dict, style_path=None):
+    def __init__(self, cfg: dict, style_path=None, review_path=None):
         self.cfg = cfg
         self.state = CaptionState(cfg["heartbeat_timeout_sec"])
         self.styles = StyleStore(style_path)
         self.clients: set[web.WebSocketResponse] = set()   # 모니터 등 전체 상태 구독자
         self.lite: set[web.WebSocketResponse] = set()      # 오버레이: 자막이 바뀔 때만 받는 경량 구독자
         self.agents: set[web.WebSocketResponse] = set()
+        self.reviews = ReviewStore(app_dir() / "review.json" if review_path is None else review_path)
+        self.deck: dict = {"name": "", "slides": [], "flags": []}
+        self.deck_payload: str | None = None               # 에이전트가 보낸 PPT 전체 가사 (오버레이 사전 렌더링용)
         self._last_lite: str | None = self.lite_payload()   # 접속 직후 이미 받은 값과 같으면 재전송하지 않는다
+
+    @property
+    def review_mode(self) -> str:
+        return self.cfg.get("review_mode", "warn")
+
+    def apply_review(self, flags: list[str]) -> None:
+        """현재 슬라이드에 1단(자동 의심 사유) + 2단(승인/수정 기록)을 적용한다."""
+        s = self.state
+        j = self.reviews.judge(s.raw_current, flags, self.review_mode)
+        s.current = j["text"] if j["status"] == "corrected" else s.raw_current
+        s.review = {"status": j["status"], "hash": j["hash"], "flags": flags, "held": j["held"]}
+
+    def deck_review(self) -> list[dict]:
+        """컨트롤 덱 검수 목록: 슬라이드별 상태."""
+        out = []
+        for i, t in enumerate(self.deck["slides"]):
+            fl = self.deck["flags"][i] if i < len(self.deck["flags"]) else []
+            j = self.reviews.judge(t, fl, self.review_mode if self.review_mode != "off" else "warn")
+            out.append({"index": i + 1, "text": j["text"], "original": t, "hash": j["hash"], "status": j["status"],
+                        "flags": fl})
+        return out
+
+    def build_deck_payload(self) -> None:
+        slides = [r["text"] for r in self.deck_review()]
+        self.deck_payload = json.dumps({"type": "deck", "slides": slides}, ensure_ascii=False, separators=(",", ":"))
 
     def lite_payload(self) -> str:
         s = self.state
@@ -114,8 +143,26 @@ async def agent_ws(request: web.Request) -> web.WebSocketResponse:
             kind = msg.get("type")
             if kind == "slide_update":
                 hub.state.apply_slide_update(msg)
+                rv = msg.get("review") if isinstance(msg.get("review"), dict) else {}
+                hub.apply_review([str(x)[:40] for x in rv.get("flags", [])][:6] if isinstance(rv.get("flags"), list) else [])
                 log.info("slide_update #%s %r", msg.get("slide_index"), str(msg.get("current", ""))[:40])
                 await hub.broadcast()
+            elif kind == "deck":
+                slides = msg.get("slides")
+                if isinstance(slides, list) and len(slides) <= 2000:
+                    flags = msg.get("flags") if isinstance(msg.get("flags"), list) else []
+                    hub.deck = {"name": str(msg.get("name", ""))[:80], "slides": [str(t)[:2000] for t in slides],
+                                "flags": [[str(x)[:40] for x in f][:6] if isinstance(f, list) else [] for f in flags]}
+                    hub.apply_review(hub.state.review.get("flags", []))   # 목록이 바뀌었으니 현재 슬라이드 판정도 갱신
+                    hub.build_deck_payload()
+                    await hub.broadcast()
+                    log.info("deck %d장 수신 (%s)", len(slides), str(msg.get("name", ""))[:40])
+                    await hub._send_all(hub.lite, hub.deck_payload)
+            elif kind == "ctl":
+                # 강단 PC 에이전트의 전역 단축키(자막 끄기 등)를 서버가 대신 실행
+                import deck_api
+                if msg.get("action") in deck_api.AGENT_ALLOWED:
+                    await deck_api.do_action(hub, msg["action"])
             elif kind == "heartbeat":
                 # 지속 연결 확인용. 끊겼다가 복귀한 경우만 상태가 바뀌므로 필요 시 브로드캐스트.
                 pass
@@ -137,6 +184,8 @@ async def client_ws(request: web.Request) -> web.WebSocketResponse:
     target.add(ws)
     await ws.send_str(json.dumps({"type": "style", "style": hub.styles.active}, ensure_ascii=False))
     await ws.send_str(hub.lite_payload() if lite else json.dumps(hub.state.snapshot(), ensure_ascii=False))
+    if lite and hub.deck_payload:
+        await ws.send_str(hub.deck_payload)
     try:
         async for _ in ws:
             pass
@@ -226,9 +275,21 @@ async def watchdog(app: web.Application) -> None:
 
 async def on_startup(app: web.Application) -> None:
     app["watchdog"] = asyncio.create_task(watchdog(app))
+    if app.get("hotkeys_autostart"):                     # 실제 실행(main) 일 때만 전역 단축키 등록 (테스트에서는 등록하지 않음)
+        import deck_api
+        from hotkeys import HotkeyManager
+        loop = asyncio.get_running_loop()
+        hub = app["hub"]
+
+        def on_action(action: str) -> None:
+            asyncio.run_coroutine_threadsafe(deck_api.do_action(hub, action), loop)
+        app["hotkey_mgr"] = HotkeyManager(on_action)
+        await loop.run_in_executor(None, deck_api.apply_hotkeys, app)
 
 
 async def on_shutdown(app: web.Application) -> None:
+    if app.get("hotkey_mgr"):
+        app["hotkey_mgr"].stop()
     app["watchdog"].cancel()
     for ws in list(app["hub"].clients | app["hub"].lite | app["hub"].agents):
         await ws.close()
@@ -243,9 +304,13 @@ async def no_cache_mw(request: web.Request, handler):
 
 
 def create_app(cfg: dict | None = None, style_path=None, config_file=None) -> web.Application:
+    from server_settings import DEFAULTS
     cfg = cfg or load_config()
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)                         # 누락된 설정은 기본값으로 (구버전 config.json 호환)
     app = web.Application(middlewares=[no_cache_mw])
-    app["hub"] = Hub(cfg, style_path if style_path is not None else app_dir() / "style.json")
+    sp = style_path if style_path is not None else app_dir() / "style.json"
+    app["hub"] = Hub(cfg, sp, review_path=Path(sp).parent / "review.json")
     app["config_file"] = config_file
     app.router.add_get("/agent", agent_ws)
     app.router.add_get("/client", client_ws)
@@ -253,6 +318,8 @@ def create_app(cfg: dict | None = None, style_path=None, config_file=None) -> we
     app.router.add_post("/override/text", override_text)
     app.router.add_post("/override/hide", override_hide)
     app.router.add_post("/override/reconnect", override_reconnect)
+    import deck_api
+    deck_api.setup(app)
     api.setup_api(app)
     setup_static(app, resource_dir() / "static")
     app.on_startup.append(on_startup)
@@ -274,7 +341,11 @@ def main() -> None:
     ap.add_argument("--no-tray", action="store_true", help="트레이 아이콘 없이 콘솔로 실행")
     ap.add_argument("--port", type=int)
     ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
+    ap.add_argument("--background", action="store_true", help="창 없이 트레이로만 시작 (Windows 시작 시 자동 실행용)")
     args = ap.parse_args()
+    # 바로가기/더블클릭으로 실행하면 항상 설정 '홈'을 연다. 자동 실행(--background)만 조용히 트레이로 시작.
+    if sys.platform.startswith("win") and not args.background and not args.no_tray:
+        args.open_settings = True
     cfg = load_config()
     if args.port:
         cfg["port"] = args.port
@@ -285,6 +356,7 @@ def main() -> None:
         return
     setup_logging(cfg["log_level"])
     app = create_app(cfg)
+    app["hotkeys_autostart"] = True
     url = f"http://localhost:{cfg['port']}"
     log.info("TRAY CAPTION Server  %s/overlay  %s/monitor", url, url)
 

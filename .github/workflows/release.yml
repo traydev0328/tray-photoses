@@ -20,6 +20,7 @@ jobs:
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,13 +30,13 @@ jobs:
       - name: 의존성 + 테스트
         shell: bash
         run: |
-          pip install aiohttp websockets pystray Pillow python-pptx pytest pytest-asyncio pyinstaller pywin32
+          pip install aiohttp websockets pystray Pillow python-pptx pytest pytest-asyncio pyinstaller pywin32 rapidocr onnxruntime
           python -m pytest -q -W ignore
 
       - name: 에이전트 exe
         shell: bash
         working-directory: tray-caption-agent
-        run: pyinstaller --noconfirm --onefile --windowed --icon=../installer/icon.ico --name=TrayCaptionAgent --add-data "ui;ui" --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py
+        run: python build_agent.py
 
       - name: 서버 exe
         shell: bash

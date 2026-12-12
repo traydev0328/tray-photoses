@@ -15,7 +15,11 @@ class CaptionState:
         self.slide_index = None
         self.agent_connected = False
         self.hidden = False
+        self.raw_current = ""               # 에이전트가 보낸 원문 (검수 해시 기준)
         self.override_text: str | None = None
+        self.frozen = False                 # 고정: 슬라이드가 바뀌어도 화면 자막은 그대로
+        self.frozen_text = ""
+        self.review: dict = {"status": "ok", "hash": "", "flags": [], "held": False}
         self.last_received_iso: str | None = None
         self.latency_ms: float | None = None
         self.packets_total = 0
@@ -39,7 +43,7 @@ class CaptionState:
         return False
 
     def apply_slide_update(self, msg: dict) -> None:
-        self.current = str(msg.get("current", ""))
+        self.current = self.raw_current = str(msg.get("current", ""))
         self.prev = str(msg.get("prev", ""))
         self.next = str(msg.get("next", ""))
         self.slide_index = msg.get("slide_index")
@@ -69,7 +73,13 @@ class CaptionState:
 
     @property
     def displayed(self) -> str:
-        return self.override_text if self.override_text is not None else self.current
+        if self.override_text is not None:
+            return self.override_text
+        if self.frozen:
+            return self.frozen_text
+        if self.review.get("held"):
+            return ""                       # 검수 대기 중인 슬라이드는 송출하지 않는다
+        return self.current
 
     def snapshot(self) -> dict:
         return {
@@ -82,6 +92,8 @@ class CaptionState:
             "connected": self.agent_connected,
             "hidden": self.hidden,
             "overridden": self.override_text is not None,
+            "frozen": self.frozen,
+            "review": self.review,
             "last_received": self.last_received_iso,
             "latency_ms": None if self.latency_ms is None else round(self.latency_ms, 1),
             "packets_total": self.packets_total,

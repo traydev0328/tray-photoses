@@ -11,7 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-OUT = HERE.parent / "TRAY_CAPTION_총정리본.pdf"
+SMALL = os.environ.get("TRAY_PDF_SMALL") == "1"   # 1이면 스크린샷을 JPEG 로 줄여 용량 축소(Drive 업로드용)
+OUT = HERE.parent / ("TRAY_CAPTION_총정리본_small.pdf" if SMALL else "TRAY_CAPTION_총정리본.pdf")
 sys_css = (HERE / "build_pdf.py").read_text(encoding="utf-8")
 CSS = re.search(r'CSS = """(.*?)"""', sys_css, re.S).group(1)
 CSS += """
@@ -64,7 +65,7 @@ def cap(text):
 
 def figs(args, per):
     a = args.split("|")
-    cells = "".join(f'<div><img src="../screenshots/{a[i]}">{cap(a[i+1])}</div>' for i in range(0, len(a), 2))
+    cells = "".join(f'<div><img src="{shot(a[i])}">{cap(a[i+1])}</div>' for i in range(0, len(a), 2))
     cls = "fig" if per == 1 else f"fig n{per}"
     return f'<div class="{cls}">{cells}</div>' if per > 1 else f'<div class="fig">{cells}</div>'
 
@@ -85,6 +86,18 @@ def dispatch(m):
     if kind == "fig3":
         return figs(arg, 3)
     raise ValueError(kind)
+
+def shot(name):
+    if not SMALL:
+        return "../screenshots/" + name
+    import subprocess
+    d = HERE / "_small"; d.mkdir(exist_ok=True)
+    out = d / (Path(name).stem + ".jpg")
+    if not out.exists():
+        subprocess.run(["convert", str(HERE.parent / "screenshots" / name), "-resize", "1000x>", "-background", "white",
+                        "-alpha", "remove", "-quality", "62", str(out)], check=True)
+    return "_small/" + out.name
+
 
 def expand(s):
     return re.sub(r"\{\{(src|file|fig3|fig2|fig|cap) ([^}]*)\}\}", dispatch, s)

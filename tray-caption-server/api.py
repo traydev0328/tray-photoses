@@ -14,8 +14,8 @@ from server_settings import CONFIG_KEYS, app_dir, config_path, save_config
 from styles import DEFAULT_STYLE
 
 log = logging.getLogger("tray-caption-server.api")
-VERSION = "1.1.0"
-LIVE_KEYS = {"heartbeat_timeout_sec", "auth_token", "allow_remote_override"}     # 재시작 없이 즉시 반영
+VERSION = "1.0.0"
+LIVE_KEYS = {"heartbeat_timeout_sec", "auth_token", "allow_remote_override", "review_mode"}     # 재시작 없이 즉시 반영
 RESTART_KEYS = {"host", "port", "log_level"}
 
 
@@ -92,6 +92,11 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
             new["allow_remote_override"] = raw["allow_remote_override"]
         else:
             errs.append("allow_remote_override 는 true/false 여야 합니다")
+    if "review_mode" in raw:
+        if raw["review_mode"] in ("off", "warn", "strict"):
+            new["review_mode"] = raw["review_mode"]
+        else:
+            errs.append("review_mode 는 off / warn / strict 중 하나여야 합니다")
     if "log_level" in raw:
         if raw["log_level"] in ("DEBUG", "INFO", "WARNING", "ERROR"):
             new["log_level"] = raw["log_level"]

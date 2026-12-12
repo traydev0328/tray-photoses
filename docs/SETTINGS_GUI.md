@@ -1,4 +1,4 @@
-# TRAY CAPTION 1.1 — 설정 GUI 안내
+# TRAY CAPTION 1.0 — 설정 GUI 안내
 
 설정 파일(config.json)을 손으로 고치지 않고, **프로그램 안의 화면**에서 전부 바꿉니다.
 

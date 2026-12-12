@@ -24,6 +24,10 @@ DEFAULTS = {
     "heartbeat_timeout_sec": 5.0,
     "auth_token": "",
     "allow_remote_override": False,
+    "hotkeys_enabled": True,         # 프로그램 전역 단축키 (설정 > 단축키)
+    "hotkeys": {"toggle_hide": "Ctrl+Alt+E", "toggle_freeze": "Ctrl+Alt+F", "approve": "Ctrl+Alt+A",
+                "prev": "Ctrl+Alt+Left", "next": "Ctrl+Alt+Right"},
+    "review_mode": "warn",           # off | warn | strict  (2단 검수)
     "log_level": "INFO",
 }
 

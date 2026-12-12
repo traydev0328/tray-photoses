@@ -11,19 +11,19 @@ from pathlib import Path
 DEFAULT_STYLE: dict = {
     # 배치
     "position": "bottom",        # top | center | bottom
-    "offset_vh": 4.6,            # 가장자리에서 띄우는 거리(화면 높이 %)
+    "offset_vh": 0.0,            # 가장자리에서 띄우는 거리(화면 높이 %)
     "align": "center",           # left | center | right  (글자 정렬 + fit 모드일 때 박스 위치)
     "mode": "full",              # full(가로 꽉 찬 바) | fit(글자 크기에 맞는 박스)
     "width_vw": 100,             # 박스 최대 너비(화면 너비 %)
-    "max_height_vh": 30,         # 박스 최대 높이: 넘치면 글자 자동 축소
+    "max_height_vh": 38,         # 박스 최대 높이: 넘치면 글자 자동 축소
     # 박스
     "bg_color": "#000000",
-    "bg_opacity": 0.6,
-    "bg_gradient": False,        # 위로 갈수록 투명해지는 그라데이션
+    "bg_opacity": 0.78,
+    "bg_gradient": True,        # 위로 갈수록 투명해지는 그라데이션
     "radius_vw": 0.0,
     "pad_x_vw": 6.0,
-    "pad_y_vh": 1.6,
-    "min_height_vh": 12.0,
+    "pad_y_vh": 2.2,
+    "min_height_vh": 16.0,
     "blur_px": 0,                # 박스 뒤 배경 블러(backdrop-filter)
     "border_color": "#ffffff",
     "border_opacity": 0.0,
@@ -32,16 +32,16 @@ DEFAULT_STYLE: dict = {
     "accent_px": 0,
     # 글자
     "font_family": "Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', NanumGothic, sans-serif",
-    "font_size_vw": 3.4,
+    "font_size_vw": 4.6,
     "font_weight": 800,
     "text_color": "#ffffff",
     "line_height": 1.35,
     "letter_spacing_em": -0.01,
     "stroke_color": "#000000",
-    "stroke_px": 0.0,
+    "stroke_px": 2.2,
     "shadow_color": "#000000",
-    "shadow_opacity": 0.55,
-    "shadow_blur_px": 8.0,
+    "shadow_opacity": 0.7,
+    "shadow_blur_px": 10.0,
     "shadow_y_px": 3.0,
     "glow_color": "#00e5ff",
     "glow_px": 0.0,
@@ -115,7 +115,7 @@ def _p(**kw) -> dict:
 
 
 PRESETS: dict[str, dict] = {
-    "classic": {"label": "클래식 바", "desc": "기본값. 하단 가로 전체 반투명 검정 바", "style": _p()},
+    "classic": {"label": "클래식 바 (기본)", "desc": "기본값. 하단 가로 전체 + 아래에서 위로 옅어지는 어두운 바, 큰 굵은 글씨, 얇은 외곽선", "style": _p()},
     "clean_white": {"label": "클린 화이트", "desc": "밝고 깔끔한 흰 박스 + 진한 글씨", "style": _p(
         mode="fit", width_vw=86, bg_color="#ffffff", bg_opacity=0.92, radius_vw=1.2, pad_x_vw=3.2,
         pad_y_vh=1.8, min_height_vh=9, text_color="#14181f", font_weight=700, shadow_opacity=0,

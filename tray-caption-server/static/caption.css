@@ -33,3 +33,5 @@
   opacity:var(--c-no,.65); margin-top:calc(var(--vh)*.6); white-space:pre-line; word-break:keep-all;
   text-align:var(--c-ta,center); display:none; }
 .cap-root[data-next="1"] .cap-next.has { display:block; }
+/* 렌더링 최적화: 자막 박스는 레이아웃/스타일이 밖에 영향을 주지 않음 + 전환 속성만 GPU 레이어로 승격 */
+.cap-box { contain: layout style; will-change: opacity, transform; }

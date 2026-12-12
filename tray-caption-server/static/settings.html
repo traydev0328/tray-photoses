@@ -96,15 +96,38 @@ details.grp summary::after{content:"▾";color:var(--dim)}details.grp[open] summ
 @media(max-width:760px){aside{position:fixed;bottom:0;top:auto;width:100%;height:auto;flex-direction:row;z-index:20;padding:6px;border-top:1px solid var(--line);
   border-right:0;flex:none;overflow-x:auto}.logo,.side-foot,.grow{display:none}.nav{flex-direction:column;gap:2px;font-size:11px;padding:7px 10px;min-width:64px;text-align:center;align-items:center}
   main{padding:18px 14px 90px}.ctl{grid-template-columns:100px 1fr 62px}.form{grid-template-columns:1fr}body{display:block}}
+
+/* 로딩 화면 / 진행 창 */
+@keyframes tcspin{to{transform:rotate(360deg)}}
+.spin{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--accent);animation:tcspin .8s linear infinite;flex:none}
+#splash{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;transition:opacity .35s}
+#splash.off{opacity:0;pointer-events:none}
+#splash .lg{font-size:22px;letter-spacing:.2em;font-weight:800}#splash .lg b{color:var(--accent)}
+#splash .bar{width:220px;height:4px;border-radius:4px;background:var(--line);overflow:hidden}
+#splash .bar i{display:block;height:100%;width:40%;border-radius:4px;background:var(--accent);animation:tcbar 1.1s ease-in-out infinite}
+@keyframes tcbar{0%{margin-left:-40%}100%{margin-left:100%}}
+#splash .msg{color:var(--dim);font-size:13px;min-height:1.4em}
+#wiz{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center}
+#wiz.on{display:flex}
+#wiz .box{width:min(460px,92vw);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+#wiz h3{margin:0 0 14px;font-size:16px}
+#wiz .st{display:flex;gap:12px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line)}
+#wiz .st:last-of-type{border-bottom:0}
+#wiz .ic{width:20px;height:20px;flex:none;text-align:center;font-weight:800;line-height:20px}
+#wiz .ok .ic{color:var(--ok)}#wiz .bad .ic{color:var(--bad)}#wiz .wait{opacity:.45}
+#wiz .d{font-size:12.5px;color:var(--dim);margin-top:2px}
 </style>
 </head>
 <body>
+<div id="splash"><div class="lg">TRAY <b>CAPTION</b></div><div class="bar"><i></i></div><div class="msg" id="splashMsg">불러오는 중…</div></div>
+
 <aside>
   <div class="logo">TRAY <b>CAPTION</b></div>
   <button class="nav on" data-tab="dash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>대시보드</button>
   <button class="nav" data-tab="design"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 100 18c1.7 0 2-1.2 1.3-2.2-.8-1.2-.1-2.8 1.4-2.8H17a4 4 0 004-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="8" r="1"/></svg>자막 디자인</button>
   <button class="nav" data-tab="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>연결 · Tailscale</button>
   <button class="nav" data-tab="srv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>서버 설정</button>
+  <button class="nav" data-tab="hk">단축키</button>
   <button class="nav" data-tab="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>정보</button>
   <div class="grow"></div>
   <div class="side-foot">
@@ -200,6 +223,16 @@ details.grp summary::after{content:"▾";color:var(--dim)}details.grp[open] summ
     <label>원격에서 조작 허용 <span class="badge b-live">즉시</span></label><div><button class="tgl" id="fRemote"></button><div class="hint">끄면 자막 숨김·텍스트 교체·설정 변경을 이 PC(localhost)에서만 할 수 있습니다. 권장: 끔</div></div>
     <label>로그 수준 <span class="badge b-rs">재시작</span></label><div><select id="fLog"><option>DEBUG</option><option>INFO</option><option>WARNING</option><option>ERROR</option></select></div>
   </div><div class="row" style="margin-top:18px"><button class="b p" id="srvSave">저장</button><button class="b" id="srvReload">되돌리기</button><span class="hint" id="srvMsg"></span></div></div>
+</section>
+
+<section class="tab" id="tab-hk">
+  <h1>단축키</h1><div class="sub">프로그램 안에서 지정하는 전역 단축키입니다. 다른 프로그램(PowerPoint·OBS)이 앞에 있어도 동작하고, 컨트롤 덱 화면이 없어도 됩니다.</div>
+  <div class="card">
+    <div class="row" style="margin-bottom:14px"><button class="tgl" id="hkOn"></button><b>전역 단축키 사용</b><span class="hint" id="hkState" style="margin:0 0 0 8px"></span></div>
+    <div id="hkList"></div>
+    <div class="hint">칸을 누르고 원하는 키 조합을 그대로 누르세요 (예: Ctrl+Alt+E, F9). <b>E</b> 한 글자처럼 수정키 없이도 지정할 수 있지만, 그러면 모든 프로그램에서 그 키가 가로채져 글자 입력이 안 됩니다. Backspace/Delete = 지정 해제, Esc = 취소.</div>
+    <div class="row" style="margin-top:16px"><button class="b p" id="hkSave">저장하고 적용</button><button class="b" id="hkDefault">기본값으로</button><span class="hint" id="hkMsg" style="margin:0"></span></div>
+  </div>
 </section>
 
 <section class="tab" id="tab-about">
@@ -464,7 +497,46 @@ async function init() {
   const h = location.hash.slice(1); if (h && document.getElementById("tab-" + h)) showTab(h);
   setInterval(() => { if ($("tab-net").classList.contains("on")) loadTs(); }, 15000);
 }
-init().catch((e) => toast("초기화 실패: " + e.message));
+const splashOff = (m) => { const e = $("splash"); if (m) $("splashMsg").textContent = m; setTimeout(() => e.classList.add("off"), m ? 1200 : 0); setTimeout(() => e.remove(), m ? 1700 : 500); };
+setTimeout(() => { if ($("splash")) splashOff("응답이 늦습니다 — 프로그램이 실행 중인지 확인하세요"); }, 9000);
+init().then(() => splashOff()).catch((e) => { toast("초기화 실패: " + e.message); splashOff("초기화 실패: " + e.message); });
+
+/* ---------- 단축키 ---------- */
+const HK = { data: null, bind: {}, on: true, cap: null };
+const HKNAME = { ArrowLeft:"Left", ArrowRight:"Right", ArrowUp:"Up", ArrowDown:"Down", " ":"Space", Escape:"Esc", PageUp:"PageUp", PageDown:"PageDown" };
+function hkCombo(e) {
+  if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return null;
+  const k = HKNAME[e.key] || (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win", k].filter(Boolean).join("+");
+}
+function hkPaint() {
+  const d = HK.data; if (!d) return;
+  $("hkOn").classList.toggle("on", HK.on);
+  $("hkState").textContent = d.note ? d.note : !d.supported ? "이 PC(운영체제)에서는 전역 단축키를 쓸 수 없습니다 (Windows 전용)" : d.active ? "적용 중" : (HK.on ? "저장하면 적용됩니다" : "꺼져 있음");
+  $("hkList").innerHTML = Object.entries(d.actions).map(([a, label]) => {
+    const st = d.status[a], bad = st && st !== "ok";
+    return `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><div style="flex:1">${label}${bad ? `<div class="hint" style="color:var(--bad,#ff5a5a);margin:2px 0 0">⚠ ${st}</div>` : ""}</div>
+      <button class="b hk" data-a="${a}" style="min-width:190px;text-align:center">${HK.cap === a ? "키를 누르세요…" : (HK.bind[a] || "— 지정 안 함 —")}</button></div>`;
+  }).join("");
+  $("hkList").querySelectorAll(".hk").forEach((b) => b.onclick = () => { HK.cap = b.dataset.a; hkPaint(); });
+}
+async function hkLoad() { try { HK.data = await api("/api/hotkeys"); HK.bind = Object.assign({}, HK.data.bindings); HK.on = HK.data.enabled; hkPaint(); } catch (e) { $("hkMsg").textContent = "불러오기 실패: " + e.message; } }
+addEventListener("keydown", (e) => {
+  if (!HK.cap) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.key === "Escape") HK.cap = null;
+  else if (e.key === "Backspace" || e.key === "Delete") { delete HK.bind[HK.cap]; HK.cap = null; }
+  else { const c = hkCombo(e); if (!c) return; HK.bind[HK.cap] = c; HK.cap = null; }
+  hkPaint();
+}, true);
+$("hkOn").onclick = () => { HK.on = !HK.on; hkPaint(); };
+$("hkDefault").onclick = () => { if (HK.data) { HK.bind = Object.assign({}, HK.data.defaults); HK.on = true; hkPaint(); } };
+$("hkSave").onclick = async () => {
+  try { HK.data = await api("/api/hotkeys", "PUT", { bindings: HK.bind, enabled: HK.on }); HK.bind = Object.assign({}, HK.data.bindings); HK.on = HK.data.enabled; hkPaint();
+        const bad = Object.values(HK.data.status).filter((s) => s !== "ok").length; toast(bad ? `저장했지만 ${bad}개는 등록되지 않았습니다` : "단축키를 적용했습니다"); $("hkMsg").textContent = ""; }
+  catch (e) { $("hkMsg").textContent = "저장 실패: " + e.message; toast("저장 실패"); }
+};
+hkLoad();
 </script>
 </body>
 </html>

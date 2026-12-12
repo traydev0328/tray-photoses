@@ -35,15 +35,17 @@ class WsClient(threading.Thread):
 
     def __init__(self, url: str, token: str = "", heartbeat: float = 1.0,
                  on_status: Callable[[bool], None] | None = None,
-                 max_backoff: float = 15.0):
+                 max_backoff: float = 15.0, on_command: Callable[[str], None] | None = None):
         super().__init__(daemon=True, name="ws-client")
         self.url = self.build_url(url, token)
         self.heartbeat = heartbeat
         self.on_status = on_status or (lambda c: None)
         self.max_backoff = max_backoff
+        self.on_command = on_command or (lambda c: None)
         self.connected = False
         self.sent_count = 0
         self._last: dict | None = None
+        self._deck: dict | None = None
         self._ws = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopping: asyncio.Event | None = None
@@ -56,6 +58,19 @@ class WsClient(threading.Thread):
         self._last = payload
         if self._loop and self.connected:
             asyncio.run_coroutine_threadsafe(self._send(self._last), self._loop)
+
+    def send_ctl(self, action: str) -> bool:
+        """강단 PC 의 전역 단축키 → 서버에 동작 요청 (자막 끄기/고정/승인 등)."""
+        if self._loop and self.connected:
+            asyncio.run_coroutine_threadsafe(self._send({"type": "ctl", "action": action}), self._loop)
+            return True
+        return False
+
+    def send_deck(self, deck: dict) -> None:
+        """PPT 전체 가사 목록 (오버레이가 미리 렌더링). 재연결 시 다시 보낸다."""
+        self._deck = dict(deck, type="deck")
+        if self._loop and self.connected:
+            asyncio.run_coroutine_threadsafe(self._send(self._deck), self._loop)
 
     def force_reconnect(self) -> None:
         if self._loop:
@@ -109,12 +124,17 @@ class WsClient(threading.Thread):
                     log.info("서버 연결됨 %s", self.url.split("?")[0])
                     if self._last:                       # 재연결 후 현재 상태 즉시 재전송
                         await self._send(dict(self._last, timestamp=now_iso()))
+                    if self._deck:
+                        await self._send(self._deck)
                     hb = asyncio.create_task(self._heartbeat(ws))
                     try:
                         async for raw in ws:
                             try:
                                 msg = json.loads(raw)
                             except ValueError:
+                                continue
+                            if msg.get("type") == "cmd" and isinstance(msg.get("cmd"), str):
+                                self.on_command(msg["cmd"])
                                 continue
                             if msg.get("type") == "reconnect":
                                 log.info("서버가 재연결을 요청함")

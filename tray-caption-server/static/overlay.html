@@ -21,7 +21,7 @@
   const params = new URLSearchParams(location.search);
   if (params.get("bg")) document.body.classList.add("preview");
   const demo = params.get("demo") === "1";            // 설정 화면 미리보기: 서버 상태 대신 샘플/수신 값 사용
-  const cap = new Caption(document.getElementById("root"));
+  const cap = new Caption(document.getElementById("root")); window.__cap = cap;
 
   if (demo) {                                          // 부모(설정 화면)가 스타일/텍스트를 postMessage 로 보낸다
     addEventListener("message", (e) => {
@@ -42,6 +42,7 @@
       const m = JSON.parse(e.data);
       if (m.type === "style") cap.setStyle(m.style);
       else if (m.type === "state") cap.update(m.current, m.next, m.hidden);   // 연결 여부와 무관하게 마지막 텍스트 유지 (freeze)
+      else if (m.type === "deck") cap.prerender(m.slides);        // PPT 전체 가사: 모든 슬라이드를 미리 렌더링(자동 축소 계산)
       else if (m.type === "reload_ws") { try { ws.close(); } catch (_) {} }
     };
     ws.onclose = () => setTimeout(connect, Math.min(1000 * (++wsRetry), 3000));   // 끊겨도 화면은 그대로

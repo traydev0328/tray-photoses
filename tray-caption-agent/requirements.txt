@@ -2,6 +2,8 @@ pywin32>=306; sys_platform == "win32"
 websockets>=13
 pystray>=0.19
 Pillow>=10.0
+rapidocr>=3.0       # 이미지 가사 OCR (PP-OCRv5 한국어)
+onnxruntime>=1.17
 # 개발/테스트 전용
 pyinstaller>=6.0
 python-pptx>=1.0

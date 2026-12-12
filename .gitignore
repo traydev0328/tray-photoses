@@ -6,3 +6,11 @@ dist/
 *.spec
 installer/Output/
 tray-caption-*/logs/*.log*
+tray-caption-agent/models/
+tests/ocr_samples/*
+!tests/ocr_samples/hymn_example.png
+ocr_cache.json
+tray-caption-*/style.json
+docs/pdf/_small/
+docs/TRAY_CAPTION_총정리본_small.pdf
+!tests/ocr_samples/real_slide_crop.png

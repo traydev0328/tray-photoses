@@ -13,7 +13,7 @@ import threading
 import time
 
 from ppt_watcher import ComBackend, PptWatcher, PptxBackend
-from agent_settings import load_config, setup_logging
+from agent_settings import app_dir, load_config, setup_logging
 from ws_client import WsClient
 
 log = logging.getLogger("tray-caption-agent")
@@ -24,9 +24,18 @@ class AgentApp:
         self.cfg = cfg
         self.ppt_status, self.ppt_detail = "no_powerpoint", "PowerPoint 대기"
         self.ws = WsClient(cfg["server_url"], cfg.get("auth_token", ""), cfg["heartbeat_sec"],
-                           on_status=lambda c: None)
-        self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status)
+                           on_status=lambda c: None,
+                           on_command=lambda c: self.watcher.command(c))
+        from ocr_engine import RapidOcrEngine
+        from ocr_prep import OcrPrep
+        # 이미지 가사 OCR: 엔진은 첫 작업 때 로드되므로 OCR 을 안 쓰면 비용이 없다
+        self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_det_side", 1280))),
+                           cache_path=app_dir() / "ocr_cache.json")
+        self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
+                                  on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
+        from hotkeys import HotkeyManager
+        self.hk = HotkeyManager(self._on_hotkey)
 
     def apply_config(self, new: dict) -> None:
         """설정 GUI 에서 저장한 값을 재시작 없이 반영 (같은 dict 를 감시 스레드도 공유하므로 제자리 갱신)."""
@@ -41,6 +50,10 @@ class AgentApp:
         self.last_snapshot = snap
         log.info("slide #%s -> %r", snap["slide_index"], snap["current"][:30])
         self.ws.send_update(snap)
+
+    def _on_deck(self, deck: dict) -> None:
+        log.info("전체 가사 %d장 준비 완료 (%s)", len(deck["slides"]), deck["name"])
+        self.ws.send_deck(deck)
 
     def _on_ppt_status(self, status: str, detail: str) -> None:
         self.ppt_status, self.ppt_detail = status, detail
@@ -57,14 +70,75 @@ class AgentApp:
             return "ok", "연결됨 · 슬라이드쇼 대기 중"
         return "ok", f"연결됨 · {self.ppt_detail}"
 
+    HK_ACTIONS = {"toggle_hide": "자막 끄기/켜기", "toggle_freeze": "자막 고정/해제", "approve": "현재 가사 승인",
+                  "prev": "이전 슬라이드", "next": "다음 슬라이드", "first": "처음 슬라이드", "last": "마지막 슬라이드",
+                  "reload_overlay": "오버레이 새로고침"}
+
+    def _on_hotkey(self, action: str) -> None:
+        if action in ("next", "prev", "first", "last"):
+            self.watcher.command(action)                 # 이 PC 의 PowerPoint 를 직접 넘김
+        elif not self.ws.send_ctl(action):
+            log.warning("단축키 %s: 서버에 연결되어 있지 않아 무시됨", action)
+
+    def hotkeys_local_server(self) -> bool:
+        from urllib.parse import urlparse
+        host = (urlparse(self.cfg.get("server_url", "")).hostname or "").lower()
+        return host in ("localhost", "127.0.0.1", "::1")
+
+    def apply_hotkeys(self) -> None:
+        """같은 PC 에 서버가 있으면(1대 모드) 서버가 같은 단축키를 처리하므로 여기서는 등록하지 않는다 (중복 충돌 방지)."""
+        if self.hotkeys_local_server():
+            self.hk.apply({}, False)
+            self.hk.status = {}
+            return
+        self.hk.apply(self.cfg.get("hotkeys", {}), bool(self.cfg.get("hotkeys_enabled", True)))
+
     def start(self):
         self.ws.start()
         self.ws.wait_ready()
         self.watcher.start()
+        threading.Thread(target=self.apply_hotkeys, daemon=True, name="hotkeys-init").start()
+        self.ocr.warm_up()
 
     def stop(self):
+        self.hk.stop()
         self.watcher.stop()
+        self.ocr.stop()
         self.ws.stop()
+
+
+def ocr_selftest(image: str, out: str | None) -> int:
+    """exe/설치본에서 OCR 이 실제로 동작하는지 확인 (모델 파일 위치, onnxruntime, rapidocr 데이터 파일)."""
+    import json
+    import time
+    res = {"ok": False}
+    try:
+        from ocr_engine import RapidOcrEngine, find_model
+        from ocr_text import select_lyrics
+        res["models"] = {k: str(find_model(k)) for k in ("det", "rec")}
+        eng = RapidOcrEngine()
+        t0 = time.perf_counter()
+        eng.load()
+        res["load_ms"] = round((time.perf_counter() - t0) * 1000)
+        if image:
+            t0 = time.perf_counter()
+            lines = eng.recognize(image)
+            res["ocr_ms"] = round((time.perf_counter() - t0) * 1000)
+            res["lines"] = [l.to_json() for l in lines]
+            res["text"] = select_lyrics(lines, max((l.y + l.h for l in lines), default=1080))
+        else:
+            import numpy as np
+            eng.recognize(np.full((360, 640, 3), 255, dtype=np.uint8))
+        res["ok"] = True
+    except Exception as e:      # noqa: BLE001
+        res["error"] = f"{type(e).__name__}: {e}"
+    txt = json.dumps(res, ensure_ascii=False, indent=2)
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(txt)
+    elif sys.stdout is not None:
+        print(txt)
+    return 0 if res["ok"] else 1
 
 
 def already_running(ui_port: int) -> bool:
@@ -84,10 +158,19 @@ def main() -> None:
     ap.add_argument("--demo", metavar="PPTX", help="PowerPoint 대신 pptx 파일로 슬라이드쇼를 흉내냄")
     ap.add_argument("--interval", type=float, default=3.0, help="--demo 슬라이드 자동 넘김 간격(초)")
     ap.add_argument("--server", help="config.json 의 server_url 덮어쓰기")
+    ap.add_argument("--ocr-selftest", nargs="?", const="", metavar="IMAGE",
+                    help="OCR 엔진/모델이 정상 로드되는지 검사하고 종료 (IMAGE 가 있으면 그 이미지를 인식)")
+    ap.add_argument("--selftest-out", help="--ocr-selftest 결과(JSON)를 저장할 파일 (창 없는 exe 용)")
     ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
     ap.add_argument("--ui-port", type=int, default=8766, help="설정 화면 포트 (기본 8766)")
+    ap.add_argument("--background", action="store_true", help="창 없이 트레이로만 시작 (Windows 시작 시 자동 실행용)")
     args = ap.parse_args()
+    # 바로가기/더블클릭으로 실행하면 항상 설정 '홈'을 연다. 자동 실행(--background)만 조용히 트레이로 시작.
+    if sys.platform.startswith("win") and not args.background and not args.no_tray and not args.demo:
+        args.open_settings = True
 
+    if args.ocr_selftest is not None:
+        sys.exit(ocr_selftest(args.ocr_selftest, args.selftest_out))
     if not args.demo and already_running(args.ui_port):
         if args.open_settings:
             from appwindow import open_window
