@@ -150,12 +150,17 @@
       this.box.classList.toggle("off", this.hidden || !this.shown);
     }
     swap(t) {
+      // 새 글자는 기다리지 않고 즉시 바꾸고, 투명한 상태에서 부드럽게 나타나게 한다 (예전: 이전 글자가 사라질 때까지 anim_ms/2 지연)
       clearTimeout(this.timer);
-      const ms = this.style && this.style.anim !== "none" ? this.style.anim_ms * 0.5 : 0;
-      const apply = () => { this.shown = t; this.textEl.textContent = t; this.textEl.classList.remove("out");
-        this.box.classList.toggle("off", this.hidden || !t); this.fit(); };
-      if (this.shown && t && ms > 0) { this.textEl.classList.add("out"); this.timer = setTimeout(apply, ms); }
-      else apply();
+      const was = this.shown, el = this.textEl;
+      this.shown = t; el.textContent = t;
+      this.box.classList.toggle("off", this.hidden || !t);
+      this.fit();
+      if (was && t && this.style && this.style.anim !== "none" && this.style.anim_ms > 0) {
+        el.style.transition = "none"; el.classList.add("out");
+        void el.offsetWidth;                         // 강제 리플로: 시작 상태를 확정
+        el.style.transition = ""; el.classList.remove("out");
+      }
     }
   }
   window.Caption = Caption;

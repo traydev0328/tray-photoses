@@ -23,6 +23,13 @@ def http_base(ws_url: str) -> str:
     return f"{'https' if p.scheme == 'wss' else 'http'}://{p.netloc}"
 
 
+def _img_bytes(im) -> bytes:
+    import io
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
 def test_server(ws_url: str, token: str) -> dict:
     """부작용 없는 연결 테스트: 서버의 /api/ping 을 호출해 도달 가능 여부, 토큰 일치 여부를 확인."""
     try:
@@ -83,6 +90,37 @@ class SettingsServer:
                 "defaults": DEFAULTS["hotkeys"], "actions": a.HK_ACTIONS,
                 "status": a.hk.status, "supported": a.hk.supported and not local,
                 "active": bool(a.hk._thread), "note": "같은 PC 의 서버가 단축키를 처리합니다" if local else ""}
+
+    def ai_test(self) -> dict:
+        """실제 키로 작은 이미지를 한 번 읽혀 본다 (호출 1회 사용). 키는 응답에 싣지 않는다."""
+        a = self.app.ai
+        if not a.key()[0]:
+            return {"ok": False, "error": "API 키가 없습니다"}
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            from ai_recog import prep_jpeg
+            im = Image.new("RGB", (900, 220), "white")
+            f = None
+            for p in ("C:/Windows/Fonts/malgunbd.ttf", "C:/Windows/Fonts/malgun.ttf",
+                      "/usr/share/fonts/truetype/nanum/NanumBarunGothicBold.ttf"):
+                try:
+                    f = ImageFont.truetype(p, 90)
+                    break
+                except OSError:
+                    continue
+            if f is None:
+                return {"ok": False, "error": "시험용 한글 글꼴을 찾지 못했습니다"}
+            ImageDraw.Draw(im).text((40, 50), "하나님의 사랑", font=f, fill="black")
+            import time as _t
+            a.reset_block()
+            t0 = _t.perf_counter()
+            text = a.ask(prep_jpeg(_img_bytes(im)), "")
+            ms = round((_t.perf_counter() - t0) * 1000)
+            if text is None:
+                return {"ok": False, "error": a.last_error or "응답 없음 (상한/꺼짐/키 확인)", **a.status()}
+            return {"ok": True, "text": text, "ms": ms, "match": "하나님의사랑" in text.replace(" ", ""), **a.status()}
+        except Exception as e:      # noqa: BLE001
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
 
     def ocr_status(self) -> dict:
         a = self.app
@@ -168,11 +206,16 @@ class SettingsServer:
                 elif path == "/api/status":
                     self._json(srv.status())
                 elif path == "/api/config":
-                    self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg}})
+                    self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg if k != "ai_api_key"}})
                 elif path == "/api/tailscale":
                     self._json(srv.ts_status())
                 elif path == "/api/hotkeys":
                     self._json(srv.hotkeys_view())
+                elif path == "/api/ai":
+                    ai = getattr(srv.app, "ai", None)
+                    self._json(ai.status() if ai else {"enabled": False, "has_key": False, "active": False,
+                                                       "why_inactive": "AI 기능 없음", "used_today": 0, "cap": 0,
+                                                       "key_masked": "", "key_source": "", "model": ""})
                 elif path == "/api/dict":
                     d = srv.app.ocr.dictionary
                     try:
@@ -244,6 +287,21 @@ class SettingsServer:
                     a.cfg.update(new)
                     a.apply_hotkeys()
                     self._json({"ok": True, **srv.hotkeys_view()})
+                elif path == "/api/ai" and self.command == "PUT":
+                    raw = {k: body[k] for k in ("ai_enabled", "ai_model", "ai_daily_cap", "ai_api_key") if k in body}
+                    if raw.get("ai_api_key") == "" and not body.get("clear_key"):
+                        raw.pop("ai_api_key")                      # 빈 칸은 '기존 키 유지'
+                    new, errs = validate_config(raw, a.cfg)
+                    if errs:
+                        return self._json({"ok": False, "errors": errs}, 400)
+                    try:
+                        save_config(new)
+                    except OSError as e:
+                        return self._json({"ok": False, "errors": [f"config.json 저장 실패: {e}"]}, 500)
+                    a.apply_config(new)
+                    self._json({"ok": True, **a.ai.status()})
+                elif path == "/api/ai/test":
+                    self._json(srv.ai_test())
                 elif path == "/api/ocr/rerun":
                     ocr, prep = a.ocr, a.watcher.prepper
                     ocr._disk.clear(); ocr._dirty = True

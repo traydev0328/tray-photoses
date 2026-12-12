@@ -29,8 +29,11 @@ class AgentApp:
         from ocr_engine import RapidOcrEngine
         from ocr_prep import OcrPrep
         # 이미지 가사 OCR: 엔진은 첫 작업 때 로드되므로 OCR 을 안 쓰면 비용이 없다
+        from ai_recog import AiRecognizer
+        from agent_settings import resource_dir
+        self.ai = AiRecognizer(cfg, usage_path=app_dir() / "ai_usage.json", key_dirs=[app_dir(), resource_dir()])
         self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_det_side", 1280))),
-                           cache_path=app_dir() / "ocr_cache.json")
+                           cache_path=app_dir() / "ocr_cache.json", ai=self.ai)
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
                                   on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
@@ -48,6 +51,7 @@ class AgentApp:
         old_url = (self.cfg["server_url"], self.cfg.get("auth_token", ""))
         self.cfg.update(new)
         self.ws.reconfigure(self.cfg["server_url"], self.cfg.get("auth_token", ""), self.cfg["heartbeat_sec"])
+        self.ai.reset_block()                       # 키/모델을 고쳤다면 즉시 다시 시도
         self.watcher.reload_config()
         if old_url != (self.cfg["server_url"], self.cfg.get("auth_token", "")):
             log.info("서버 주소 변경 -> 재연결")

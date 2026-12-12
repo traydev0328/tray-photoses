@@ -163,6 +163,18 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
       아래에 자주 쓰는 찬양 가사를 붙여 넣으면 그 가사도 사전에 들어갑니다 (한 줄에 한 소절, 앞의 번호/♪ 는 무시).</div>
     <textarea id="dictText" style="width:100%;height:150px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit" placeholder="예)&#10;내가 누려왔던 모든 것들이&#10;주 은혜 놀라워 나 같은 죄인 살리신"></textarea>
     <div class="row" style="margin-top:10px"><button class="b p" id="dictSave">사전 저장</button><span class="hint" id="dictInfo" style="margin:0"></span></div></div>
+  <div class="card"><h2>AI 재인식 (Gemini) <span style="flex:1"></span><button class="tgl" id="aiOn"></button></h2>
+    <div class="hint" style="margin:0 0 10px">로컬 OCR 이 <b>의심</b>(신뢰도 낮음 · 이상한 글자 등)으로 표시한 슬라이드만 Gemini 에 다시 읽혀 오인식("고추"→"고주")을 고칩니다.
+      결과는 그림 해시로 저장돼 같은 슬라이드는 다시 호출하지 않고, 하루 호출 상한을 넘거나 오류가 나면 자동으로 로컬 인식만 씁니다.
+      <b>켜져 있고 키가 있으면 의심 슬라이드 이미지가 Google 서버로 전송됩니다.</b> 무료 등급은 입력이 제품 개선에 쓰일 수 있습니다.</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap"><span id="aiState" class="pill"></span><span class="hint" id="aiInfo" style="margin:0"></span></div>
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+      <input type="password" id="aiKey" placeholder="API 키 (비워 두면 기존 키 유지)" style="flex:1;min-width:240px" autocomplete="off">
+      <input type="text" id="aiModel" style="width:230px" spellcheck="false">
+      <input type="number" id="aiCap" min="0" max="5000" style="width:90px" title="하루 최대 호출 수">
+    </div>
+    <div class="row" style="margin-top:10px;gap:8px"><button class="b p" id="aiSave">저장</button><button class="b" id="aiTest">실제로 한 번 시험 (호출 1회)</button><span class="hint" id="aiMsg" style="margin:0"></span></div>
+    <div class="hint" style="margin-top:8px">키는 이 PC 의 설정 파일에만 저장되며 화면·로그에는 표시되지 않습니다. 설치 폴더에 <code>gemini_key.txt</code> (키 한 줄)를 두면 자동으로 인식합니다.</div></div>
 </section>
 
 <section class="tab" id="tab-hk">
@@ -385,6 +397,30 @@ setTimeout(() => { if ($("splash")) splashOff("응답이 늦습니다 — 프로
 async function loadDict() { try { const d = await api("/api/dict"); $("dictText").value = d.text; $("dictInfo").textContent = `사용자 ${d.user_lines}줄 · 전체(PPT 자동 포함) ${d.total_lines}줄`; } catch (e) {} }
 $("oDict").onclick = async () => { const on = !$("oDict").classList.contains("on"); $("oDict").classList.toggle("on", on); try { await api("/api/config", "PUT", { ocr_use_dict: on }); CFG.ocr_use_dict = on; toast(on ? "가사 사전 교정 켬" : "가사 사전 교정 끔"); } catch (e) { toast("저장 실패: " + e.message); } };
 $("dictSave").onclick = async () => { try { const r = await api("/api/dict", "PUT", { text: $("dictText").value }); $("dictInfo").textContent = `사용자 ${r.user_lines}줄 · 전체 ${r.total_lines}줄`; toast("사전을 저장하고 적용했습니다"); } catch (e) { toast("저장 실패: " + e.message); } };
+
+/* AI 재인식 */
+async function loadAi() {
+  try {
+    const a = await api("/api/ai");
+    $("aiOn").classList.toggle("on", !!a.enabled);
+    $("aiState").textContent = a.active ? "● 작동 중" : "○ 대기 · " + (a.why_inactive || "조건 미충족");
+    $("aiInfo").textContent = `키: ${a.has_key ? a.key_masked + " (" + a.key_source + ")" : "없음"} · 오늘 ${a.used_today}/${a.cap}회 · 최근 응답 ${a.last_ms ?? "-"}ms` + (a.last_error ? " · 최근 오류: " + a.last_error : "");
+    if (document.activeElement !== $("aiModel")) $("aiModel").value = a.model;
+    if (document.activeElement !== $("aiCap")) $("aiCap").value = a.cap;
+  } catch (e) {}
+}
+$("aiOn").onclick = async () => { const on = !$("aiOn").classList.contains("on"); try { await api("/api/ai", "PUT", { ai_enabled: on }); toast(on ? "AI 재인식 켬" : "AI 재인식 끔"); } catch (e) { toast("저장 실패: " + e.message); } loadAi(); };
+$("aiSave").onclick = async () => {
+  const b = { ai_model: $("aiModel").value.trim(), ai_daily_cap: parseInt($("aiCap").value, 10) };
+  if ($("aiKey").value.trim()) b.ai_api_key = $("aiKey").value.trim();
+  try { await api("/api/ai", "PUT", b); $("aiKey").value = ""; toast("AI 설정을 저장했습니다"); } catch (e) { toast("저장 실패: " + e.message); } loadAi();
+};
+$("aiTest").onclick = async () => {
+  $("aiMsg").textContent = "호출 중…";
+  try { const r = await api("/api/ai/test", "POST", {}); $("aiMsg").textContent = r.ok ? `성공 (${r.ms}ms): "${r.text}"` + (r.match ? "" : " — 글자가 예상과 다릅니다") : "실패: " + r.error; } catch (e) { $("aiMsg").textContent = "실패: " + e.message; }
+  loadAi();
+};
+setTimeout(loadAi, 700); setInterval(() => { if (!document.hidden) loadAi(); }, 5000);
 setTimeout(() => { loadDict(); $("oDict").classList.toggle("on", CFG.ocr_use_dict !== false); }, 600);
 
 /* ---------- 단축키 ---------- */

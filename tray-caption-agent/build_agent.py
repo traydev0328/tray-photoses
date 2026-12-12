@@ -25,6 +25,9 @@ args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--name
         f"--add-data={rd / 'config.yaml'}{sep}rapidocr", f"--add-data={rd / 'default_models.yaml'}{sep}rapidocr",
         "--collect-submodules=rapidocr", "--exclude-module=torch", "--exclude-module=tensorflow",
         "--exclude-module=matplotlib", "--exclude-module=scipy"]
+if (HERE / "ai_default.key").exists():            # CI 가 GitHub Secret(GEMINI_API_KEY)에서 만든 기본 AI 키 (없으면 키 없이 빌드)
+    args.append(f"--add-data={HERE / 'ai_default.key'}{sep}.")
+    print("AI 기본 키를 설치 파일에 포함합니다 (값은 출력하지 않음)")
 if win:
     args += ["--windowed", f"--icon={HERE.parent / 'installer' / 'icon.ico'}", "--hidden-import=win32timezone",
              "--hidden-import=pythoncom", "--hidden-import=win32com.client"]

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import queue
+import re
 import tempfile
 import threading
 import time
@@ -41,6 +42,10 @@ def need_ocr(mode: str, info: dict, shapes: list, ratio: float, text_min_pt: flo
     return bool(weak and (pic >= 0.15 or info.get("shapes", 0) > 0 and not text))
 
 
+def _norm(s: str) -> str:
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", s or "")
+
+
 def _lower_priority() -> None:
     """OCR 스레드를 '보통 이하' 우선순위로: 방송 중 PowerPoint/OBS 가 항상 먼저 CPU 를 받게 한다 (Windows 만)."""
     import sys
@@ -55,8 +60,13 @@ def _lower_priority() -> None:
 
 
 class OcrPrep:
-    def __init__(self, cfg: dict, on_ready=lambda key, idx: None, engine=None, cache_path: Path | None = None):
+    def __init__(self, cfg: dict, on_ready=lambda key, idx: None, engine=None, cache_path: Path | None = None,
+                 ai=None):
         self.cfg = cfg
+        self.ai = ai                                    # AiRecognizer | None (선택 기능)
+        self._ai_text: dict[tuple[str, int], str] = {}
+        self._aq: queue.Queue = queue.Queue()
+        self._ai_pending: set[tuple[str, int]] = set()
         self.on_ready = on_ready
         self.engine = engine
         from lyric_dict import LyricDict
@@ -78,6 +88,8 @@ class OcrPrep:
         self._load_disk()
         self._thread = threading.Thread(target=self._run, daemon=True, name="ocr-worker")
         self._thread.start()
+        if self.ai is not None:
+            threading.Thread(target=self._ai_run, daemon=True, name="ai-worker").start()
 
     # ---- 디스크 캐시 ----
     def _load_disk(self) -> None:
@@ -115,30 +127,44 @@ class OcrPrep:
     def get(self, key: str, idx: int):
         return self._res.get((key, idx))
 
+    def _local_text(self, lines, w, h) -> str:
+        return select_lyrics(lines, h, float(self.cfg.get("ocr_height_ratio", 0.7)),
+                             float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
+
     def lyrics(self, key: str, idx: int) -> str | None:
-        """저장된 OCR 결과를 현재 설정(높이 비율/신뢰도)으로 가사 문자열로 변환. 아직 준비 안 됐으면 None."""
+        """저장된 OCR 결과를 현재 설정(높이 비율/신뢰도)으로 가사 문자열로 변환. 아직 준비 안 됐으면 None.
+        AI 재인식 결과가 있으면 그 글자를 쓴다 (글자가 로컬 OCR 과 같으면 로컬의 잉크 간격 띄어쓰기를 유지)."""
         r = self.get(key, idx)
         if r is None:
             return None
         lines, w, h = r
-        text = select_lyrics(lines, h, float(self.cfg.get("ocr_height_ratio", 0.7)),
-                             float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
+        text = self._local_text(lines, w, h)
+        ai = self._ai_text.get((key, idx))
+        if ai and self.cfg.get("ai_enabled", True) and _norm(ai) != _norm(text):
+            text = ai
         return self.dictionary.snap(text) if self.cfg.get("ocr_use_dict", True) else text
 
     def flags(self, key: str, idx: int) -> list[str] | None:
-        """1단 자동 검수 의심 사유 (OCR 슬라이드만). 아직 준비 안 됐으면 None."""
+        """1단 자동 검수 의심 사유 (OCR 슬라이드만). 아직 준비 안 됐으면 None.
+        AI 가 로컬과 같은 글자를 읽었으면 의심 해제, 다르게 읽었으면 'AI 가 고침' 으로 표시해 사람이 확인하게 한다."""
         r = self.get(key, idx)
         if r is None:
             return None
         lines, w, h = r
         rows = select_rows(lines, h, float(self.cfg.get("ocr_height_ratio", 0.7)),
                            float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
-        return review_flags(rows, float(self.cfg.get("review_min_conf", 0.9)))
+        fl = review_flags(rows, float(self.cfg.get("review_min_conf", 0.9)))
+        ai = self._ai_text.get((key, idx))
+        if ai and self.cfg.get("ai_enabled", True):
+            return [] if _norm(ai) == _norm(self._local_text(lines, w, h)) else ["AI 재인식으로 고침 (확인 필요)"]
+        return fl
 
     def forget(self, key: str) -> None:
         with self._lock:
             for k in [k for k in self._res if k[0] == key]:
                 del self._res[k]
+            for k in [k for k in self._ai_text if k[0] == key]:
+                del self._ai_text[k]
 
     def pending(self) -> int:
         return len(self._queued)
@@ -196,7 +222,8 @@ class OcrPrep:
                 self.state = "working"
                 import hashlib
                 with open(png, "rb") as fh:
-                    hk = "h:" + hashlib.md5(fh.read()).hexdigest() + "|" + getattr(self.engine, "name", "x")
+                    md5 = hashlib.md5(fh.read()).hexdigest()
+                hk = "h:" + md5 + "|" + getattr(self.engine, "name", "x")
                 hit = self.cached(hk)                         # 다른 PPT/다른 슬라이드라도 그림이 똑같으면 OCR 생략
                 if hit:
                     lines, w, h = hit
@@ -216,6 +243,7 @@ class OcrPrep:
                 log.info("OCR 완료 #%d (%.0fms, %d줄) -> %r", idx, dt, len(lines),
                          (self.lyrics(key, idx) or "")[:30])
                 self.on_ready(key, idx)
+                self._maybe_ai(key, idx, png, md5, ck)
             except Exception as e:      # noqa: BLE001
                 self.failed += 1
                 self.state, self.message = "error", f"{type(e).__name__}: {e}"
@@ -223,6 +251,67 @@ class OcrPrep:
             finally:
                 self._queued.discard((key, idx))
                 self._rm(png)
+
+    # ---- AI 재인식 (선택) ----
+    def _ai_ckey(self, md5: str) -> str:
+        return f"a:{md5}|{self.ai.model}"
+
+    def restore_ai(self, key: str, idx: int, ck: str) -> None:
+        """이전 실행에서 AI 가 고친 결과가 저장돼 있으면 (OCR 캐시 적중 경로에서도) 바로 적용."""
+        e = self._disk.get("ai|" + ck)
+        if e and e.get("text"):
+            self._ai_text[(key, idx)] = e["text"]
+
+    def _maybe_ai(self, key: str, idx: int, png: str, md5: str, ck: str) -> None:
+        """로컬 OCR 직후 호출. 캐시에 있으면 즉시 적용, 없고 '의심' 슬라이드면 AI 대기열에 넣는다 (방송 경로는 막지 않음)."""
+        ai = self.ai
+        if ai is None or not self.cfg.get("ai_enabled", True):
+            return
+        hit = self._disk.get(self._ai_ckey(md5))
+        if hit and hit.get("text"):
+            self._ai_text[(key, idx)] = hit["text"]
+            self._disk["ai|" + ck] = {"text": hit["text"], "t": time.time()}
+            self._dirty = True
+            ai.hits += 1
+            self.on_ready(key, idx)
+            return
+        if not ai.available() or (key, idx) in self._ai_pending:
+            return
+        fl = self.flags(key, idx)
+        if not fl:
+            return
+        try:
+            from ai_recog import prep_jpeg
+            jpeg = prep_jpeg(png)
+        except Exception:      # noqa: BLE001
+            log.exception("AI 용 이미지 준비 실패")
+            return
+        r = self.get(key, idx)
+        draft = self._local_text(*r) if r else ""
+        self._ai_pending.add((key, idx))
+        self._aq.put((key, idx, md5, ck, jpeg, draft))
+
+    def _ai_run(self) -> None:
+        _lower_priority()
+        while not self._halt.is_set():
+            try:
+                key, idx, md5, ck, jpeg, draft = self._aq.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                text = self.ai.ask(jpeg, draft)
+                if text:
+                    self._ai_text[(key, idx)] = text
+                    now = time.time()
+                    self._disk[self._ai_ckey(md5)] = {"text": text, "t": now}
+                    self._disk["ai|" + ck] = {"text": text, "t": now}
+                    self._dirty = True
+                    log.info("AI 재인식 #%d (%.0fms): %r -> %r", idx, self.ai.last_ms or 0, draft[:20], text[:20])
+                    self.on_ready(key, idx)
+            except Exception:      # noqa: BLE001
+                log.exception("AI 재인식 처리 실패 #%s", idx)
+            finally:
+                self._ai_pending.discard((key, idx))
 
     def _res_stale(self, key, idx) -> bool:
         return False
@@ -242,7 +331,8 @@ class OcrPrep:
         avg = sum(self.times) / len(self.times) if self.times else None
         return {"state": self.state, "message": self.message, "done": self.done, "failed": self.failed,
                 "queued": len(self._queued), "avg_ms": None if avg is None else round(avg),
-                "engine": getattr(self.engine, "name", None)}
+                "engine": getattr(self.engine, "name", None),
+                "ai_done": len(self._ai_text), "ai_queued": len(self._ai_pending)}
 
 
 class DeckPrepper:
@@ -299,6 +389,7 @@ class DeckPrepper:
         if hit:                                             # 이전에 처리한 파일 -> 내보내기 없이 즉시 사용
             lines, w, h = hit
             self.ocr.put(key, i, lines, w, h)
+            self.ocr.restore_ai(key, i, ck)
             deck["exported"].add(i)
             self.ocr.on_ready(key, i)
             return

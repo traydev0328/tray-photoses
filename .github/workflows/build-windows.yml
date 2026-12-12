@@ -27,6 +27,14 @@ jobs:
           pip install aiohttp websockets pystray Pillow python-pptx pytest pytest-asyncio pyinstaller pywin32 rapidocr onnxruntime
           python -m pytest -q -W ignore
 
+      - name: "AI 기본 키 포함 (선택, 저장소 Secret GEMINI_API_KEY 가 있을 때만)"
+        shell: bash
+        working-directory: tray-caption-agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then printf '%s\n' "$GEMINI_API_KEY" > ai_default.key; echo "AI 기본 키 포함"; else echo "Secret 없음 - 키 없이 빌드 (설정 화면/gemini_key.txt 로 입력)"; fi
+
       - name: 에이전트 exe
         shell: bash
         working-directory: tray-caption-agent

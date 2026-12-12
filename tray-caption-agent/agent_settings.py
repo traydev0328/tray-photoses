@@ -1,6 +1,7 @@
 """에이전트 설정 로더 + 로깅."""
 import json
 import logging
+import re
 import logging.handlers
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ DEFAULTS = {
     "server_url": "ws://127.0.0.1:8765/agent",   # 방송 PC 의 Tailscale IP 로 변경: ws://100.x.x.x:8765/agent
     "auth_token": "",
     "font_size_ratio": 0.8,          # 최대 폰트 크기의 80% 이상만 가사 본문
-    "poll_interval_sec": 0.2,        # SlideIndex 폴링 주기
+    "poll_interval_sec": 0.05,       # 슬라이드쇼 중 SlideIndex 폴링 주기 (짧을수록 전환 반영이 빠름)
     "ppt_retry_sec": 5.0,            # PowerPoint 재연결 시도 간격
     "heartbeat_sec": 1.0,
     "manual_overrides": {},          # {"12": "텍스트", "파일명.pptx#3": "텍스트"}
@@ -34,6 +35,12 @@ DEFAULTS = {
     "ocr_use_dict": True,            # 같은 PPT 의 글자 가사 + 사용자 사전으로 OCR 오인식 교정
     "ocr_snap_ratio": 0.84,          # 교정 유사도 기준 (낮을수록 더 많이 고침)
     "ocr_export_width": 1920,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
+    "ai_enabled": True,              # AI 재인식: 1단 검수에서 의심된 슬라이드만 Gemini 로 다시 읽음 (API 키가 있을 때만 동작)
+    "ai_model": "gemini-3.5-flash-lite",
+    "ai_fallback_models": ["gemini-3.1-flash-lite", "gemini-3.5-flash"],   # 과부하/한도일 때 순서대로 시도
+    "ai_daily_cap": 180,             # 하루 최대 호출 수 (Google 무료 한도 500/일 중 여유를 남김)
+    "ai_timeout": 12.0,
+    "ai_api_key": "",                # 비어 있으면 TRAY_GEMINI_KEY / gemini_key.txt / 설치 파일 기본 키 순으로 찾음
     "hotkeys_enabled": True,         # 전역 단축키 (설정 > 단축키). 같은 PC 에 서버가 있으면 서버가 처리
     "hotkeys": {"toggle_hide": "Ctrl+Alt+E", "toggle_freeze": "Ctrl+Alt+F", "approve": "Ctrl+Alt+A",
                 "prev": "Ctrl+Alt+Left", "next": "Ctrl+Alt+Right"},
@@ -120,6 +127,29 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
             new["ocr_use_dict"] = raw["ocr_use_dict"]
         else:
             errs.append("ocr_use_dict 는 true/false 여야 합니다")
+    if "ai_enabled" in raw:
+        if isinstance(raw["ai_enabled"], bool):
+            new["ai_enabled"] = raw["ai_enabled"]
+        else:
+            errs.append("ai_enabled 는 true/false 여야 합니다")
+    if "ai_model" in raw:
+        m = raw["ai_model"]
+        if isinstance(m, str) and re.fullmatch(r"[A-Za-z0-9._-]{3,60}", m):
+            new["ai_model"] = m
+        else:
+            errs.append("AI 모델 이름이 올바르지 않습니다 (예: gemini-3.5-flash-lite)")
+    if "ai_daily_cap" in raw:
+        v = raw["ai_daily_cap"]
+        if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 5000:
+            new["ai_daily_cap"] = v
+        else:
+            errs.append("AI 하루 호출 상한은 0~5000 사이 정수여야 합니다")
+    if "ai_api_key" in raw:
+        k = raw["ai_api_key"]
+        if isinstance(k, str) and len(k) <= 200 and not any(c.isspace() for c in k):
+            new["ai_api_key"] = k
+        else:
+            errs.append("API 키는 공백 없이 200자 이하여야 합니다")
     if "ocr_mode" in raw:
         if raw["ocr_mode"] in ("auto", "always", "off"):
             new["ocr_mode"] = raw["ocr_mode"]

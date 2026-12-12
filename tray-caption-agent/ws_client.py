@@ -117,7 +117,7 @@ class WsClient(threading.Thread):
         backoff = 1.0
         while not self._stopping.is_set():
             try:
-                async with connect(self.url, open_timeout=5, ping_interval=None, max_size=1_000_000) as ws:
+                async with connect(self.url, open_timeout=5, ping_interval=None, max_size=1_000_000, compression=None) as ws:
                     self._ws = ws
                     self._set_connected(True)
                     backoff = 1.0

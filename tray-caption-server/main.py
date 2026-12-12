@@ -96,23 +96,30 @@ class Hub:
         return json.dumps({"type": "state", "current": s.displayed, "next": s.next, "hidden": s.hidden},
                           ensure_ascii=False, separators=(",", ":"))
 
-    async def _send_all(self, targets, payload: str) -> None:
-        dead = []
-        for ws in list(targets):
-            try:
-                await ws.send_str(payload)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
+    async def _send_one(self, targets, ws, payload: str) -> None:
+        try:
+            await asyncio.wait_for(ws.send_str(payload), 1.0)     # 느린/멈춘 클라이언트가 다른 화면을 붙잡지 못하게
+        except Exception:
             targets.discard(ws)
 
+    async def _send_all(self, targets, payload: str) -> None:
+        ws_list = list(targets)
+        if len(ws_list) == 1:
+            await self._send_one(targets, ws_list[0], payload)
+        elif ws_list:
+            await asyncio.gather(*(self._send_one(targets, ws, payload) for ws in ws_list))
+
     async def broadcast(self) -> None:
-        if self.clients:
-            await self._send_all(self.clients, json.dumps(self.state.snapshot(), ensure_ascii=False))
+        """오버레이(방송 화면)를 가장 먼저, 모든 구독자에게 동시에 보낸다."""
         lite = self.lite_payload()
+        jobs = []
         if lite != self._last_lite:                    # 변하지 않았으면 오버레이로는 보내지 않는다
             self._last_lite = lite
-            await self._send_all(self.lite, lite)
+            jobs.append(self._send_all(self.lite, lite))
+        if self.clients:
+            jobs.append(self._send_all(self.clients, json.dumps(self.state.snapshot(), ensure_ascii=False)))
+        if jobs:
+            await asyncio.gather(*jobs)
 
     async def broadcast_style(self) -> None:
         msg = json.dumps({"type": "style", "style": self.styles.active}, ensure_ascii=False, separators=(",", ":"))
@@ -124,7 +131,7 @@ async def agent_ws(request: web.Request) -> web.WebSocketResponse:
     token = hub.cfg.get("auth_token")
     if token and request.query.get("token") != token:
         raise web.HTTPUnauthorized(text="bad token")
-    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1_000_000)
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1_000_000, compress=False)
     await ws.prepare(request)
     hub.agents.add(ws)
     hub.state.mark_agent_alive()
@@ -177,7 +184,7 @@ async def agent_ws(request: web.Request) -> web.WebSocketResponse:
 
 async def client_ws(request: web.Request) -> web.WebSocketResponse:
     hub: Hub = request.app["hub"]
-    ws = web.WebSocketResponse(heartbeat=20)
+    ws = web.WebSocketResponse(heartbeat=20, compress=False)
     await ws.prepare(request)
     lite = request.query.get("lite") == "1"
     target = hub.lite if lite else hub.clients
