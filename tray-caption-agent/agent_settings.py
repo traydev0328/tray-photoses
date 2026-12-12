@@ -31,7 +31,7 @@ DEFAULTS = {
     "ocr_height_ratio": 0.6,         # OCR 줄 높이가 가장 큰 줄의 이 비율 이상일 때만 가사 (로고/쪽번호 제외)
     "ocr_min_conf": 0.5,             # 인식 신뢰도 하한
     "ocr_text_min_pt": 28,           # 이 크기(pt)보다 작은 PPT 글자만 있으면 이미지 가사로 본다
-    "ocr_export_width": 1280,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
+    "ocr_export_width": 1920,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
     "log_level": "INFO",
 }
 

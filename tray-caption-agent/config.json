@@ -10,6 +10,6 @@
   "ocr_height_ratio": 0.6,
   "ocr_min_conf": 0.5,
   "ocr_text_min_pt": 28,
-  "ocr_export_width": 1280,
+  "ocr_export_width": 1920,
   "log_level": "INFO"
 }

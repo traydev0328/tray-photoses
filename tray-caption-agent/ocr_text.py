@@ -17,17 +17,24 @@ class OcrLine:
     w: float
     h: float
     conf: float = 1.0
+    ink0: float = 0.0   # 첫 글자 왼쪽 끝 (글자 상자 기준, 0 이면 모름)
+    ink1: float = 0.0   # 마지막 글자 오른쪽 끝
+    cw: float = 0.0     # 평균 글자 폭
+    chars: list | None = None   # [(글자, x_left, x_right)] 엔진이 채움 (캐시에는 저장하지 않음)
+    spaced: bool = False        # True 이면 text 의 띄어쓰기를 이미 잉크 분석으로 확정함 (row_text 가 그대로 사용)
 
     @property
     def cy(self) -> float:
         return self.y + self.h / 2
 
     def to_json(self) -> list:
-        return [self.text, round(self.x, 1), round(self.y, 1), round(self.w, 1), round(self.h, 1), round(self.conf, 3)]
+        return [self.text, round(self.x, 1), round(self.y, 1), round(self.w, 1), round(self.h, 1), round(self.conf, 3),
+                round(self.ink0, 1), round(self.ink1, 1), round(self.cw, 1)]
 
     @staticmethod
     def from_json(v: list) -> "OcrLine":
-        return OcrLine(str(v[0]), float(v[1]), float(v[2]), float(v[3]), float(v[4]), float(v[5]))
+        return OcrLine(str(v[0]), float(v[1]), float(v[2]), float(v[3]), float(v[4]), float(v[5]),
+                       *(float(x) for x in v[6:9]))
 
 
 _JAMO_ALONE = re.compile(r"(?:(?<=\s)|^)[ㄱ-ㅎㅏ-ㅣ|ㅣ丨_~`]+(?=\s|$)")
@@ -58,10 +65,16 @@ def group_rows(lines: list[OcrLine]) -> list[list[OcrLine]]:
 
 def row_text(row: list[OcrLine]) -> str:
     parts = sorted(row, key=lambda l: l.x)
+    if len(parts) == 1 or all(p.spaced for p in parts):
+        if len(parts) == 1:
+            return parts[0].text
     out = parts[0].text
     for prev, cur in zip(parts, parts[1:]):
-        gap = cur.x - (prev.x + prev.w)
-        out += ("" if gap < 0.15 * min(prev.h, cur.h) else " ") + cur.text
+        if prev.ink1 and cur.ink0 and prev.cw and cur.cw:      # 글자 상자 기준 빈틈 (검출 상자는 여백이 있어 빈틈이 가려진다)
+            sep = cur.ink0 - prev.ink1 > 0.3 * min(prev.cw, cur.cw)
+        else:
+            sep = cur.x - (prev.x + prev.w) >= 0.15 * min(prev.h, cur.h)
+        out += (" " if sep else "") + cur.text
     return out
 
 
@@ -85,7 +98,7 @@ def select_lyrics(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_
         t = clean_line(ln.text)
         if not t or ln.conf < min_conf or ln.h < min_h_frac * image_h or not _is_text_like(t):
             continue
-        kept.append(OcrLine(t, ln.x, ln.y, ln.w, ln.h, ln.conf))
+        kept.append(OcrLine(t, ln.x, ln.y, ln.w, ln.h, ln.conf, ln.ink0, ln.ink1, ln.cw, ln.chars, ln.spaced))
     if not kept:
         return ""
     rows = group_rows(kept)
@@ -101,5 +114,6 @@ def select_lyrics(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_
         return ((cy < 0.09 * image_h or cy > 0.91 * image_h) and h < 0.9 * ref
                 and (image_w is None or width < 0.4 * image_w))
 
-    out = [clean_line(row_text(r)) for r, h in zip(rows, heights) if h >= thr and not furniture(r, h)]
+    out = [clean_line(row_text(r)) for r, h in zip(rows, heights) if h >= thr and not furniture(r, h)
+           and len(_WORDCH.findall(row_text(r))) >= 2]
     return "\n".join(t for t in out if t)

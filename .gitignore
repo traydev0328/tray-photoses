@@ -13,3 +13,4 @@ ocr_cache.json
 tray-caption-*/style.json
 docs/pdf/_small/
 docs/TRAY_CAPTION_총정리본_small.pdf
+!tests/ocr_samples/real_slide_crop.png

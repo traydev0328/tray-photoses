@@ -284,3 +284,22 @@ async def test_ppt_open_publishes_whole_deck_once(image_deck, tmp_path, engine):
     await asyncio.sleep(1.0)
     assert len(decks) == 1                                  # 같은 내용은 다시 보내지 않는다
     w.stop(); ocr.stop()
+
+
+@pytest.mark.parametrize("width", [438, 1280, 1920])
+def test_real_slide_spacing_and_missing_word_recovery(engine, width):
+    """실제 PPT 화면 캡처(은혜 슬라이드)에서 모든 해상도에 대해 띄어쓰기 복원 + 놓친 낱말 복구."""
+    import numpy as np
+    from PIL import Image
+    from ocr_engine import merge_rows_by_ink
+    im = Image.open(os.path.join(os.path.dirname(__file__), "ocr_samples", "real_slide_crop.png")).convert("RGB")
+    im = im.resize((width, round(width * im.height / im.width)), Image.LANCZOS)
+    a = np.array(im)[:, :, ::-1].copy()
+    want = "내가 하나님의 자녀로 살며\n오늘 찬양하고 예배하는 삶"
+    assert select_lyrics(engine.recognize(a), a.shape[0], image_w=a.shape[1]) == want
+    if width >= 1280:        # 검출기가 낱말을 놓친 상황을 흉내: 각 낱말을 지워도 복구되어야 한다
+        raw = engine._run(a, 1.0)
+        for drop in ("하나님의", "살며", "내가", "삶"):
+            kept = [l for l in raw if l.text != drop]
+            got = select_lyrics(merge_rows_by_ink(kept, a, redo=engine._redo_crop), a.shape[0], image_w=a.shape[1])
+            assert got == want, (drop, got)
