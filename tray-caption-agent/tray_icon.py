@@ -22,13 +22,13 @@ def _open(path):
 
 class TrayIcon:
     def __init__(self, get_status: Callable[[], tuple[str, str]], on_reconnect: Callable[[], None],
-                 on_quit: Callable[[], None]):
+                 on_quit: Callable[[], None], on_settings: Callable[[], None] | None = None):
         self.get_status = get_status
         self.icon = pystray.Icon("tray-caption-agent", make_icon("idle"), "TRAY CAPTION Agent")
         self.icon.menu = pystray.Menu(
             pystray.MenuItem(lambda _: self.get_status()[1], None, enabled=False),
+            pystray.MenuItem("설정 열기 (서버 주소·인식·시작)", lambda: on_settings and on_settings(), default=True),
             pystray.MenuItem("서버 재연결", lambda: on_reconnect()),
-            pystray.MenuItem("설정 파일(config.json) 열기", lambda: _open(app_dir() / "config.json")),
             pystray.MenuItem("로그 폴더 열기", lambda: _open(app_dir() / "logs")),
             pystray.MenuItem("종료", lambda: (on_quit(), self.icon.stop())),
         )

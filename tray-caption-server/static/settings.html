@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>TRAY CAPTION 설정</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/caption.css">
+<style>
+:root{--bg:#0c0e12;--side:#11141a;--card:#161a21;--card2:#1c212a;--line:#262c36;--fg:#e9ecf1;--dim:#8d97a6;
+  --ok:#34d27b;--bad:#ff5a5f;--warn:#f5a623;--accent:#6ea8ff;--accent-fg:#08101e;--shadow:0 8px 30px rgba(0,0,0,.35);--r:14px}
+[data-theme=light]{--bg:#f4f6fa;--side:#fff;--card:#fff;--card2:#f1f4f9;--line:#e1e6ee;--fg:#161b24;--dim:#667084;
+  --accent-fg:#fff;--shadow:0 8px 28px rgba(30,50,90,.10)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 Pretendard,"Noto Sans KR","Malgun Gothic",NanumGothic,sans-serif;
+  display:flex;min-height:100vh}
+aside{width:232px;flex:0 0 232px;background:var(--side);border-right:1px solid var(--line);padding:20px 14px;display:flex;
+  flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
+.logo{font-weight:800;letter-spacing:.14em;font-size:15px;padding:4px 10px 18px}.logo b{color:var(--accent)}
+.nav{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:var(--dim);cursor:pointer;
+  font-weight:600;border:0;background:none;font-family:inherit;font-size:14px;text-align:left;width:100%;transition:.15s}
+.nav:hover{background:var(--card2);color:var(--fg)}
+.nav.on{background:var(--accent);color:var(--accent-fg)}
+.nav svg{width:18px;height:18px;flex:0 0 18px}
+.grow{flex:1}
+.side-foot{display:flex;flex-direction:column;gap:10px;padding:10px;border-top:1px solid var(--line)}
+.sw{display:flex;gap:7px}.sw i{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent;transition:.15s}
+.sw i.on{border-color:var(--fg);transform:scale(1.1)}
+main{flex:1;min-width:0;padding:26px 32px 60px;max-width:1500px}
+h1{margin:0 0 4px;font-size:22px}.sub{color:var(--dim);margin-bottom:20px}
+.tab{display:none}.tab.on{display:block;animation:in .25s ease}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--shadow);margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:12px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase;font-weight:700;
+  display:flex;align-items:center;gap:8px}
+.grid{display:grid;gap:16px}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;background:var(--card2);
+  border:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--dim)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 9px currentColor;color:var(--bad)}
+.dot.ok{background:var(--ok);color:var(--ok)}.dot.warn{background:var(--warn);color:var(--warn)}
+button.b{cursor:pointer;border:1px solid var(--line);background:var(--card2);color:var(--fg);padding:9px 15px;border-radius:10px;
+  font:600 13.5px inherit;font-family:inherit;transition:.15s}
+button.b:hover{border-color:var(--accent)}button.b:disabled{opacity:.45;cursor:not-allowed}
+a.b{color:var(--fg)}button.b.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+button.b.d{color:var(--bad)}button.b.s{padding:5px 10px;font-size:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input[type=text],input[type=number],input[type=password],select,textarea{background:var(--card2);border:1px solid var(--line);
+  color:var(--fg);border-radius:9px;padding:8px 11px;font:inherit;min-width:0}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+textarea{width:100%;min-height:64px;resize:vertical}
+.copy{display:flex;gap:8px;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:7px 8px 7px 12px;
+  margin-bottom:8px}.copy code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.copy small{color:var(--dim);flex:0 0 auto}
+.hint{color:var(--dim);font-size:12.5px;margin-top:8px}
+.badge{font-size:11px;padding:2px 8px;border-radius:6px;font-weight:700}
+.b-live{background:rgba(52,210,123,.15);color:var(--ok)}.b-rs{background:rgba(245,166,35,.16);color:var(--warn)}
+.big{font-size:30px;font-weight:800;line-height:1.35;white-space:pre-line;min-height:84px}.big.empty{color:var(--dim);font-weight:600}
+.banner{background:rgba(255,90,95,.12);border:1px solid var(--bad);color:var(--bad);padding:10px 14px;border-radius:10px;margin-bottom:16px;display:none}
+/* 디자인 탭 */
+.design{display:grid;grid-template-columns:minmax(420px,1.25fr) minmax(360px,1fr);gap:18px;align-items:start}
+.sticky{position:sticky;top:18px}
+.stage{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+.stage .cap{position:absolute;inset:0}
+.bg0{background:linear-gradient(135deg,#2b3a4a,#1b222c 60%,#3a2f2a)}
+.bg1{background:linear-gradient(160deg,#f6e7c9,#e9b872 55%,#7aa6c9)}
+.bg2{background:radial-gradient(circle at 30% 30%,#3b6fb6,#14213d 70%)}
+.bg3{background:#6a6f78 repeating-conic-gradient(#7b808a 0 25%,#5d626b 0 50%) 0 0/28px 28px}
+.bg4{background:linear-gradient(180deg,#000,#101010)}
+.bgs{display:flex;gap:7px;align-items:center}.bgs i{width:24px;height:24px;border-radius:7px;cursor:pointer;border:2px solid var(--line)}
+.bgs i.on{border-color:var(--accent)}
+.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.pcard{cursor:pointer;border:2px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card2);transition:.15s;position:relative}
+.pcard:hover{border-color:var(--accent);transform:translateY(-2px)}.pcard.on{border-color:var(--accent);box-shadow:0 0 0 3px rgba(110,168,255,.25)}
+.pcard .stage{border:0;border-radius:0}.pcard .nm{padding:7px 10px;font-weight:700;font-size:13px}.pcard .ds{padding:0 10px 9px;color:var(--dim);font-size:11.5px;line-height:1.35;min-height:30px}
+.pcard .x{position:absolute;top:5px;right:5px;background:rgba(0,0,0,.55);color:#fff;border:0;border-radius:6px;cursor:pointer;width:22px;height:22px}
+details.grp{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:var(--card)}
+details.grp summary{cursor:pointer;padding:12px 16px;font-weight:700;list-style:none;display:flex;justify-content:space-between}
+details.grp summary::after{content:"▾";color:var(--dim)}details.grp[open] summary::after{content:"▴"}
+.ctl{display:grid;grid-template-columns:130px 1fr 74px;gap:10px;align-items:center;padding:6px 16px}
+.ctl label{color:var(--dim);font-size:13px}.ctl input[type=range]{width:100%;accent-color:var(--accent)}
+.ctl input[type=number]{width:74px;padding:5px 7px}.ctl.full{grid-template-columns:130px 1fr}
+.ctl input[type=color]{width:44px;height:30px;padding:0;border:1px solid var(--line);border-radius:8px;background:none;cursor:pointer}
+.tgl{position:relative;width:42px;height:24px;background:var(--line);border-radius:12px;cursor:pointer;transition:.2s;border:0;padding:0}
+.tgl::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.tgl.on{background:var(--accent)}.tgl.on::after{left:21px}
+.bar{position:sticky;bottom:0;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 14px;margin-top:10px;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.dirty{color:var(--warn);font-weight:700;font-size:12.5px}
+.form{display:grid;grid-template-columns:200px 1fr;gap:14px 16px;align-items:center}
+.form label{font-weight:600}.form .hint{margin:3px 0 0}
+.peers{display:grid;gap:8px}.peer{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--card2);border-radius:10px;border:1px solid var(--line)}
+#toast{position:fixed;right:24px;bottom:24px;background:var(--card);border:1px solid var(--line);padding:11px 18px;border-radius:12px;
+  box-shadow:var(--shadow);opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none;z-index:99;font-weight:600}
+#toast.on{opacity:1;transform:none}
+@media(max-width:1100px){.design,.g2,.g3{grid-template-columns:1fr}.sticky{position:static}}
+@media(max-width:760px){aside{position:fixed;bottom:0;top:auto;width:100%;height:auto;flex-direction:row;z-index:20;padding:6px;border-top:1px solid var(--line);
+  border-right:0;flex:none;overflow-x:auto}.logo,.side-foot,.grow{display:none}.nav{flex-direction:column;gap:2px;font-size:11px;padding:7px 10px;min-width:64px;text-align:center;align-items:center}
+  main{padding:18px 14px 90px}.ctl{grid-template-columns:100px 1fr 62px}.form{grid-template-columns:1fr}body{display:block}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo">TRAY <b>CAPTION</b></div>
+  <button class="nav on" data-tab="dash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>대시보드</button>
+  <button class="nav" data-tab="design"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 100 18c1.7 0 2-1.2 1.3-2.2-.8-1.2-.1-2.8 1.4-2.8H17a4 4 0 004-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="8" r="1"/></svg>자막 디자인</button>
+  <button class="nav" data-tab="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>연결 · Tailscale</button>
+  <button class="nav" data-tab="srv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>서버 설정</button>
+  <button class="nav" data-tab="about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>정보</button>
+  <div class="grow"></div>
+  <div class="side-foot">
+    <div class="row" style="justify-content:space-between"><span style="color:var(--dim);font-size:12px">테마</span>
+      <button class="b s" id="themeBtn">🌙 다크</button></div>
+    <div class="sw" id="swatches"></div>
+    <a href="/monitor" style="color:var(--dim);font-size:12.5px">→ 운영 모니터 페이지</a>
+  </div>
+</aside>
+<main>
+<div class="banner" id="roBanner">이 PC에서는 설정을 <b>보기만</b> 할 수 있습니다. 변경은 방송 PC(서버가 실행 중인 PC)에서 localhost 로 접속해서 하세요.</div>
+
+<!-- 대시보드 -->
+<section class="tab on" id="tab-dash">
+  <h1>대시보드</h1><div class="sub">지금 방송 상태와 자주 쓰는 조작</div>
+  <div class="row" style="margin-bottom:16px">
+    <span class="pill"><span class="dot" id="dSrv"></span><span id="tSrv">서버</span></span>
+    <span class="pill"><span class="dot" id="dAg"></span><span id="tAg">강단 에이전트</span></span>
+    <span class="pill"><span class="dot" id="dTs"></span><span id="tTs">Tailscale</span></span>
+  </div>
+  <div class="grid g2">
+    <div class="card"><h2>지금 방송 중인 자막</h2><div class="big empty" id="live">(자막 없음)</div>
+      <div class="row" style="margin-top:10px"><span class="pill" id="liveIdx">슬라이드 -</span><span class="pill" id="liveFlag" style="display:none"></span></div></div>
+    <div class="card"><h2>실제 모양 미리보기</h2><div class="stage bg0" id="dashStage"><div class="cap" id="dashCap"></div></div></div>
+  </div>
+  <div class="grid g2">
+    <div class="card"><h2>빠른 조작</h2>
+      <div class="row"><button class="b d" id="qHide">자막 강제 숨기기</button><button class="b" id="qRecon">강제 재연결</button></div>
+      <textarea id="qText" placeholder="방송에 직접 내보낼 텍스트 (비워서 전송하면 해제)" style="margin-top:12px"></textarea>
+      <div class="row" style="margin-top:8px"><button class="b p" id="qSend">텍스트 교체 전송</button></div></div>
+    <div class="card"><h2>OBS 에 넣을 주소</h2>
+      <div id="obsUrls"></div>
+      <div class="hint">OBS → 소스 + → 브라우저 → URL 에 위 주소, 너비 1920 / 높이 1080. 디자인을 바꿔도 OBS 설정은 그대로이며 즉시 반영됩니다.</div></div>
+  </div>
+</section>
+
+<!-- 자막 디자인 -->
+<section class="tab" id="tab-design">
+  <h1>자막 디자인</h1><div class="sub">프리셋을 고르고, 아래에서 하나하나 조절하세요. 미리보기는 <b>적용 전</b>에도 바로 보입니다.</div>
+  <div class="design">
+    <div class="sticky">
+      <div class="card" style="padding:14px">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <div class="bgs" id="bgs"></div>
+          <select id="sample"><option value="0">샘플: 1줄</option><option value="1" selected>샘플: 2줄</option><option value="2">샘플: 3줄</option><option value="3">샘플: 6줄 (자동 축소)</option><option value="live">실제 방송 텍스트</option></select>
+        </div>
+        <div class="stage bg0" id="stage"><div class="cap" id="cap"></div></div>
+        <div class="hint" id="pvHint"></div>
+      </div>
+      <div class="bar">
+        <span class="dirty" id="dirty" style="display:none">● 적용 안 된 변경</span>
+        <span class="grow"></span>
+        <label class="row" style="gap:7px;color:var(--dim);font-size:12.5px">실시간 반영 <button class="tgl" id="liveSync" title="켜면 조절하는 즉시 방송에 반영"></button></label>
+        <button class="b" id="revert">되돌리기</button>
+        <button class="b p" id="apply">방송에 적용</button>
+      </div>
+    </div>
+    <div>
+      <div class="card"><h2>프리셋 <span style="flex:1"></span><button class="b s" id="savePreset">＋ 내 프리셋으로 저장</button>
+        <button class="b s" id="exportBtn">내보내기</button><button class="b s" id="importBtn">가져오기</button>
+        <button class="b s d" id="resetBtn">기본값</button></h2>
+        <div class="presets" id="presets"></div></div>
+      <div id="controls"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 연결 -->
+<section class="tab" id="tab-net">
+  <h1>연결 · Tailscale</h1><div class="sub">강단 PC 와 방송 PC 를 이어 주는 설정</div>
+  <div class="grid g2">
+    <div class="card"><h2>Tailscale 상태 <span style="flex:1"></span><button class="b s" id="tsRefresh">새로고침</button></h2>
+      <div id="tsBox">확인 중…</div>
+      <div class="row" style="margin-top:12px"><button class="b p" id="tsInstall" style="display:none">Tailscale 자동 설치</button>
+        <a class="b" id="tsDl" href="https://tailscale.com/download" target="_blank" rel="noopener" style="display:none;text-decoration:none">다운로드 페이지</a></div>
+      <div class="hint" id="tsMsg"></div></div>
+    <div class="card"><h2>강단 PC 에 입력할 주소</h2>
+      <div id="agentUrls"></div>
+      <div class="hint">강단 PC 의 에이전트 설정 화면 → "서버 주소"에 위 주소를 넣거나, 에이전트의 Tailscale 목록에서 이 PC 를 클릭하면 됩니다.</div></div>
+  </div>
+  <div class="card"><h2>이 PC 의 접속 주소</h2><div id="localUrls"></div>
+    <div class="hint">같은 건물 안 LAN 주소는 보안상 권장하지 않습니다. 원격 PC 는 Tailscale(100.x.x.x) 주소를 쓰세요.</div></div>
+</section>
+
+<!-- 서버 설정 -->
+<section class="tab" id="tab-srv">
+  <h1>서버 설정</h1><div class="sub">config.json 의 모든 항목을 여기서 바꿉니다. <span class="badge b-live">즉시 적용</span> <span class="badge b-rs">재시작 필요</span></div>
+  <div class="card"><div class="form" id="srvForm">
+    <label>포트 <span class="badge b-rs">재시작</span></label><div><input type="number" id="fPort" min="1024" max="65535"><div class="hint">기본 8765. 바꾸면 OBS 주소와 에이전트 주소도 같이 바꿔야 합니다.</div></div>
+    <label>바인드 주소 <span class="badge b-rs">재시작</span></label><div><select id="fHost"><option value="0.0.0.0">0.0.0.0 (다른 PC 접속 허용)</option><option value="127.0.0.1">127.0.0.1 (이 PC 만)</option></select></div>
+    <label>하트비트 타임아웃 <span class="badge b-live">즉시</span></label><div><div class="row"><input type="range" id="fHb" min="2" max="30" step="1" style="flex:1"><b id="fHbV"></b></div><div class="hint">에이전트 신호가 이 시간 이상 없으면 "끊김"으로 보고 마지막 자막을 유지(freeze)합니다.</div></div>
+    <label>인증 토큰 <span class="badge b-live">즉시</span></label><div><div class="row"><input type="password" id="fTok" style="flex:1" placeholder="비어 있으면 인증 없음"><button class="b s" id="tokShow">보기</button><button class="b s" id="tokGen">자동 생성</button></div><div class="hint">설정하면 에이전트도 같은 토큰을 입력해야 접속됩니다. (바꾸면 연결 중인 에이전트는 다음 재연결 때 거절될 수 있습니다)</div></div>
+    <label>원격에서 조작 허용 <span class="badge b-live">즉시</span></label><div><button class="tgl" id="fRemote"></button><div class="hint">끄면 자막 숨김·텍스트 교체·설정 변경을 이 PC(localhost)에서만 할 수 있습니다. 권장: 끔</div></div>
+    <label>로그 수준 <span class="badge b-rs">재시작</span></label><div><select id="fLog"><option>DEBUG</option><option>INFO</option><option>WARNING</option><option>ERROR</option></select></div>
+  </div><div class="row" style="margin-top:18px"><button class="b p" id="srvSave">저장</button><button class="b" id="srvReload">되돌리기</button><span class="hint" id="srvMsg"></span></div></div>
+</section>
+
+<section class="tab" id="tab-about">
+  <h1>정보</h1><div class="sub">버전과 파일 위치</div>
+  <div class="card"><div class="form" id="aboutBox"></div></div>
+  <div class="card"><h2>단축 안내</h2><div class="hint" style="margin:0;font-size:13.5px;line-height:1.9">
+    · 디자인은 <b>방송에 적용</b>을 눌러야 OBS 화면에 반영됩니다 (또는 "실시간 반영"을 켜세요).<br>
+    · 마음에 드는 디자인은 <b>내 프리셋으로 저장</b>해 두면 언제든 다시 불러올 수 있고, 내보내기로 다른 PC 에 옮길 수 있습니다.<br>
+    · 설정은 서버 폴더의 <code>style.json</code> / <code>config.json</code> 에 저장됩니다.</div></div>
+</section>
+</main>
+<div id="toast"></div>
+<script src="/static/caption.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = async (url, method = "GET", body) => {
+  const r = await fetch(url, {method, headers: body ? {"Content-Type": "application/json"} : {}, body: body ? JSON.stringify(body) : undefined});
+  let data = null; try { data = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error((data && data.errors && data.errors.join(", ")) || (data && data.text) || (r.status + ""));
+  return data;
+};
+let toastT; const toast = (m) => { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2200); };
+const copyText = async (t) => { try { await navigator.clipboard.writeText(t); } catch (_) { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); } toast("복사했습니다"); };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let INFO = null, canEdit = true;
+
+/* ---------- 테마 / 강조색 ---------- */
+const ACCENTS = ["#6ea8ff", "#8b7bff", "#34d27b", "#ff7a59", "#f5a623", "#ff5fa2"];
+function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.tcTheme = t; $("themeBtn").textContent = t === "dark" ? "🌙 다크" : "☀️ 화이트"; }
+function setAccent(c) { document.documentElement.style.setProperty("--accent", c); localStorage.tcAccent = c;
+  document.querySelectorAll("#swatches i").forEach((i) => i.classList.toggle("on", i.dataset.c === c)); }
+$("themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+ACCENTS.forEach((c) => { const i = document.createElement("i"); i.style.background = c; i.dataset.c = c; i.onclick = () => setAccent(c); $("swatches").appendChild(i); });
+setTheme(localStorage.tcTheme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")); setAccent(localStorage.tcAccent || ACCENTS[0]);
+
+/* ---------- 탭 ---------- */
+function showTab(n) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + n));
+  document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("on", b.dataset.tab === n));
+  location.hash = n; if (n === "design") requestAnimationFrame(() => { pv.measure(); thumbs.forEach((c) => c.measure()); }); if (n === "net") loadTs();
+}
+document.querySelectorAll(".nav").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
+
+/* ---------- 디자인 컨트롤 정의 ---------- */
+const FONTS = ["Pretendard", "Noto Sans KR", "Malgun Gothic", "NanumGothic", "NanumSquare", "Gmarket Sans", "Black Han Sans", "Jua", "Do Hyeon", "Apple SD Gothic Neo", "Arial", "Segoe UI"];
+const GROUPS = [
+  ["배치", true, [
+    ["position", "세로 위치", "select", [["bottom", "아래"], ["center", "가운데"], ["top", "위"]]],
+    ["offset_vh", "가장자리 간격", "range", 0, 45, 0.1, "%"],
+    ["mode", "박스 형태", "select", [["full", "가로 전체 바"], ["fit", "글자에 맞춘 박스"]]],
+    ["width_vw", "박스 최대 너비", "range", 20, 100, 1, "%"],
+    ["align", "정렬 / 위치", "select", [["center", "가운데"], ["left", "왼쪽"], ["right", "오른쪽"]]],
+    ["max_height_vh", "박스 최대 높이", "range", 8, 90, 1, "%"],
+    ["auto_shrink", "넘치면 자동 축소", "toggle"], ["min_scale", "최소 축소 배율", "range", 0.2, 1, 0.01, ""]]],
+  ["박스 (배경)", false, [
+    ["bg_color", "배경색", "color"], ["bg_opacity", "배경 투명도", "range", 0, 1, 0.01, ""],
+    ["bg_gradient", "그라데이션 배경", "toggle"], ["blur_px", "배경 블러", "range", 0, 40, 1, "px"],
+    ["radius_vw", "모서리 둥글기", "range", 0, 6, 0.1, ""], ["pad_x_vw", "좌우 여백", "range", 0, 20, 0.1, ""],
+    ["pad_y_vh", "상하 여백", "range", 0, 10, 0.1, ""], ["min_height_vh", "최소 높이", "range", 0, 60, 0.5, "%"],
+    ["border_color", "테두리 색", "color"], ["border_opacity", "테두리 투명도", "range", 0, 1, 0.01, ""],
+    ["border_px", "테두리 두께", "range", 0, 12, 0.5, "px"],
+    ["accent_color", "강조선 색", "color"], ["accent_px", "강조선 두께", "range", 0, 40, 1, "px"]]],
+  ["글자", true, [
+    ["font_family", "글꼴", "font"], ["font_size_vw", "글자 크기", "range", 1, 12, 0.1, ""],
+    ["font_weight", "굵기", "range", 100, 900, 100, ""], ["text_color", "글자색", "color"],
+    ["line_height", "줄 간격", "range", 0.9, 2.4, 0.01, ""], ["letter_spacing_em", "자간", "range", -0.1, 0.4, 0.005, "em"]]],
+  ["외곽선 · 그림자 · 글로우", false, [
+    ["stroke_color", "외곽선 색", "color"], ["stroke_px", "외곽선 두께", "range", 0, 14, 0.5, "px"],
+    ["shadow_color", "그림자 색", "color"], ["shadow_opacity", "그림자 진하기", "range", 0, 1, 0.01, ""],
+    ["shadow_blur_px", "그림자 번짐", "range", 0, 60, 1, "px"], ["shadow_y_px", "그림자 세로 이동", "range", -30, 40, 1, "px"],
+    ["glow_color", "글로우 색", "color"], ["glow_px", "글로우 세기", "range", 0, 60, 1, "px"]]],
+  ["애니메이션", false, [
+    ["anim", "전환 효과", "select", [["fade", "페이드"], ["slide", "슬라이드 업"], ["zoom", "줌"], ["blur", "블러"], ["none", "없음"]]],
+    ["anim_ms", "전환 시간", "range", 0, 2000, 10, "ms"]]],
+  ["다음 줄 미리보기", false, [
+    ["show_next", "다음 가사 함께 표시", "toggle"], ["next_size_ratio", "다음 줄 크기 비율", "range", 0.3, 1, 0.01, ""],
+    ["next_opacity", "다음 줄 진하기", "range", 0, 1, 0.01, ""]]],
+];
+const SAMPLES = [
+  ["주의 은혜 가득한 이곳에서"],
+  ["주의 은혜 이곳에 가득해\n우리 서로 주님과 함께", "다음 줄: 사랑으로 하나 되어"],
+  ["거룩하신 하나님 나의 주님\n영광과 존귀 찬양 받으소서\n모든 이름 위에 높임 받으소서", "다음 줄"],
+  ["거룩 거룩 거룩 전능하신 주님\n영광과 존귀 찬양 받으소서\n하늘과 땅이 주의 영광으로\n가득하니 온 세상이 노래하네\n모든 이름 위에 높임 받으소서\n우리의 찬양을 받으소서"],
+];
+let live = null, draft = null, defaultStyle = null, presetsData = null, activePreset = null, liveText = {cur: "", next: "", hidden: false};
+let pv, dashCap, thumbs = [], bgIdx = 0, sampleSel = "1";
+
+function buildControls() {
+  const host = $("controls"); host.innerHTML = "";
+  GROUPS.forEach(([title, open, items]) => {
+    const d = document.createElement("details"); d.className = "grp"; d.open = open;
+    d.innerHTML = `<summary>${title}</summary>`;
+    items.forEach(([key, label, type, a, b, step, unit]) => {
+      const row = document.createElement("div"); row.className = "ctl" + (type === "range" ? "" : " full"); row.dataset.key = key;
+      let h = `<label>${label}</label>`;
+      if (type === "range") h += `<input type="range" min="${a}" max="${b}" step="${step}"><input type="number" min="${a}" max="${b}" step="${step}">`;
+      else if (type === "select") h += `<select>${a.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>`;
+      else if (type === "color") h += `<div class="row"><input type="color"><code></code></div>`;
+      else if (type === "toggle") h += `<div><button class="tgl"></button></div>`;
+      else if (type === "font") h += `<div><input type="text" list="fontList" style="width:100%"><datalist id="fontList">${FONTS.map((f) => `<option value="${f}">`).join("")}</datalist><div class="hint">PC 에 설치된 글꼴 이름을 쓰세요. 쉼표로 여러 개 가능.</div></div>`;
+      row.innerHTML = h; d.appendChild(row);
+      const set = (v) => { draft[key] = v; onDraft(); };
+      if (type === "range") { const [r, n] = row.querySelectorAll("input");
+        r.oninput = () => { n.value = r.value; set(parseFloat(r.value)); };
+        n.onchange = () => { const v = Math.max(a, Math.min(b, parseFloat(n.value) || 0)); n.value = v; r.value = v; set(v); }; }
+      else if (type === "select") { const s = row.querySelector("select"); s.onchange = () => set(s.value); }
+      else if (type === "color") { const c = row.querySelector("input"); c.oninput = () => { row.querySelector("code").textContent = c.value; set(c.value); }; }
+      else if (type === "toggle") { const t = row.querySelector(".tgl"); t.onclick = () => { t.classList.toggle("on"); set(t.classList.contains("on")); }; }
+      else if (type === "font") { const t = row.querySelector("input"); t.onchange = () => { if (t.value.trim()) set(t.value.trim()); }; }
+    });
+    host.appendChild(d);
+  });
+}
+function syncControls() {
+  document.querySelectorAll(".ctl").forEach((row) => {
+    const v = draft[row.dataset.key]; const ins = row.querySelectorAll("input"); const sel = row.querySelector("select"); const tg = row.querySelector(".tgl");
+    if (tg) tg.classList.toggle("on", !!v);
+    else if (sel) sel.value = v;
+    else if (ins.length === 2 && ins[0].type === "range") { ins[0].value = v; ins[1].value = v; }
+    else if (ins[0] && ins[0].type === "color") { ins[0].value = v; row.querySelector("code").textContent = v; }
+    else if (ins[0]) ins[0].value = v;
+  });
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+let syncT;
+function onDraft() {
+  pv.setStyle(draft); renderPreviewText();
+  const d = !same(draft, live); $("dirty").style.display = d ? "" : "none";
+  if (d) markPreset(null);
+  if (d && $("liveSync").classList.contains("on") && canEdit) { clearTimeout(syncT); syncT = setTimeout(applyDraft, 180); }
+}
+function renderPreviewText() {
+  if (sampleSel === "live") { pv.update(liveText.cur || "(방송 중인 자막이 없습니다)", liveText.next, false); $("pvHint").textContent = "실제 방송 중인 자막으로 미리보는 중"; return; }
+  const [t, n] = SAMPLES[+sampleSel]; pv.update(t, n || "", false); $("pvHint").textContent = "샘플 문구로 미리보는 중 (실제 방송 화면에는 영향 없음)";
+}
+async function applyDraft() {
+  try { const r = await api("/api/style", "PUT", {style: draft, preset: activePreset}); live = r.active; $("dirty").style.display = "none"; toast("방송에 적용했습니다"); }
+  catch (e) { toast("적용 실패: " + e.message); }
+}
+function markPreset(id) { activePreset = id; document.querySelectorAll(".pcard").forEach((c) => c.classList.toggle("on", c.dataset.id === id)); }
+function renderPresets() {
+  const host = $("presets"); host.innerHTML = ""; thumbs = [];
+  const mk = (p, user) => {
+    const c = document.createElement("div"); c.className = "pcard"; c.dataset.id = (user ? "user:" : "") + p.id;
+    c.innerHTML = `<div class="stage bg${bgIdx}"><div class="cap"></div></div><div class="nm">${esc(p.label)}${user ? " ★" : ""}</div><div class="ds">${esc(p.desc || "내가 저장한 프리셋")}</div>` +
+      (user ? `<button class="x" title="삭제">✕</button>` : "");
+    const cap = new Caption(c.querySelector(".cap")); cap.setStyle(p.style); cap.update("주의 은혜 이곳에\n가득해", "", false); thumbs.push(cap);
+    c.onclick = async (e) => {
+      if (e.target.classList.contains("x")) { if (confirm(`"${p.label}" 프리셋을 삭제할까요?`)) { const r = await api("/api/style/user/" + encodeURIComponent(p.id), "DELETE"); presetsData.user_presets = r.user_presets; renderPresets(); toast("삭제했습니다"); } return; }
+      draft = JSON.parse(JSON.stringify(p.style)); activePreset = c.dataset.id; syncControls(); pv.setStyle(draft); renderPreviewText();
+      markPreset(activePreset); $("dirty").style.display = same(draft, live) ? "none" : "";
+      if (canEdit && ($("liveSync").classList.contains("on"))) applyDraft();
+    };
+    host.appendChild(c);
+  };
+  presetsData.presets.forEach((p) => mk(p, false)); presetsData.user_presets.forEach((p) => mk(p, true));
+  markPreset(activePreset);
+}
+function setBg(i) { bgIdx = i; document.querySelectorAll("#bgs i").forEach((e, k) => e.classList.toggle("on", k === i));
+  $("stage").className = "stage bg" + i; document.querySelectorAll(".pcard .stage").forEach((s) => s.className = "stage bg" + i); }
+["bg0", "bg1", "bg2", "bg3", "bg4"].forEach((c, i) => { const e = document.createElement("i"); e.className = c; e.title = ["어두운 장면", "밝은 장면", "푸른 장면", "투명(체크)", "검정"][i]; e.onclick = () => setBg(i); $("bgs").appendChild(e); });
+$("sample").onchange = (e) => { sampleSel = e.target.value; renderPreviewText(); };
+$("apply").onclick = applyDraft;
+$("revert").onclick = () => { draft = JSON.parse(JSON.stringify(live)); syncControls(); pv.setStyle(draft); renderPreviewText(); $("dirty").style.display = "none"; markPreset(activePreset); };
+$("liveSync").onclick = (e) => { e.target.classList.toggle("on"); if (e.target.classList.contains("on") && !same(draft, live)) applyDraft(); };
+$("resetBtn").onclick = async () => { if (!confirm("기본 디자인(클래식 바)으로 되돌릴까요?")) return;
+  const r = await api("/api/style/reset", "POST"); live = r.active; draft = JSON.parse(JSON.stringify(live)); activePreset = "classic"; syncControls(); onDraft(); markPreset("classic"); toast("기본값으로 되돌렸습니다"); };
+$("savePreset").onclick = async () => { const name = prompt("프리셋 이름 (최대 40자)"); if (!name) return;
+  try { const r = await api("/api/style/user", "POST", {name, style: draft}); presetsData.user_presets = r.user_presets; renderPresets(); toast(`"${r.name}" 저장했습니다`); } catch (e) { toast("저장 실패: " + e.message); } };
+$("exportBtn").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({tray_caption_style: 1, style: draft}, null, 2)], {type: "application/json"}));
+  a.download = "tray-caption-style.json"; a.click(); };
+$("importBtn").onclick = () => { const f = document.createElement("input"); f.type = "file"; f.accept = ".json,application/json";
+  f.onchange = async () => { try { const j = JSON.parse(await f.files[0].text()); const st = j.style || j; draft = Object.assign({}, defaultStyle, st); syncControls(); onDraft(); toast("가져왔습니다 (적용 버튼을 눌러 방송에 반영)"); } catch (e) { toast("가져오기 실패: 올바른 JSON 이 아닙니다"); } }; f.click(); };
+
+/* ---------- 대시보드 / 실시간 소켓 ---------- */
+let ws, wsRetry = 0, hiddenNow = false;
+function onState(s) {
+  liveText = {cur: s.current, next: s.next, hidden: s.hidden};
+  $("live").textContent = s.current || "(자막 없음)"; $("live").classList.toggle("empty", !s.current);
+  $("liveIdx").textContent = "슬라이드 " + (s.slide_index ?? "-");
+  const flags = [s.hidden && "강제 숨김 중", s.overridden && "수동 텍스트", (!s.connected && s.current) && "FREEZE"].filter(Boolean);
+  $("liveFlag").style.display = flags.length ? "" : "none"; $("liveFlag").textContent = flags.join(" · ");
+  $("dAg").className = "dot" + (s.connected ? " ok" : ""); $("tAg").textContent = s.connected ? "강단 에이전트 연결됨" : "강단 에이전트 끊김";
+  hiddenNow = !!s.hidden; $("qHide").textContent = hiddenNow ? "자막 다시 보이기" : "자막 강제 숨기기";
+  dashCap.update(s.current, s.next, s.hidden); if (sampleSel === "live") renderPreviewText();
+}
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/client`);
+  ws.onopen = () => { wsRetry = 0; $("dSrv").className = "dot ok"; $("tSrv").textContent = "서버 연결됨"; };
+  ws.onmessage = (e) => { const m = JSON.parse(e.data);
+    if (m.type === "state") onState(m);
+    else if (m.type === "style") { dashCap.setStyle(m.style); if (live && same(draft, live)) { live = m.style; draft = JSON.parse(JSON.stringify(m.style)); syncControls(); pv.setStyle(draft); } else live = m.style; } };
+  ws.onclose = () => { $("dSrv").className = "dot"; $("tSrv").textContent = "서버 끊김"; setTimeout(connect, Math.min(1000 * ++wsRetry, 3000)); };
+}
+const post = async (u, b) => { try { return await api(u, "POST", b || {}); } catch (e) { toast("실패: " + e.message); } };
+$("qHide").onclick = async () => { const r = await post("/override/hide", {hidden: !hiddenNow}); if (r) toast(r.hidden ? "자막 숨김" : "자막 표시"); };
+$("qRecon").onclick = async () => { const r = await post("/override/reconnect"); if (r) toast(`재연결 요청 (에이전트 ${r.agents_notified}개)`); };
+$("qSend").onclick = async () => { const r = await post("/override/text", {text: $("qText").value}); if (r) toast(r.overridden ? "텍스트 교체됨" : "수동 교체 해제"); };
+const copyRow = (label, url) => `<div class="copy"><small>${esc(label)}</small><code>${esc(url)}</code><button class="b s" data-copy="${esc(url)}">복사</button></div>`;
+document.addEventListener("click", (e) => { const c = e.target.closest("[data-copy]"); if (c) copyText(c.dataset.copy); });
+
+/* ---------- 연결 / Tailscale ---------- */
+async function loadTs() {
+  try {
+    const ts = await api("/api/tailscale"); renderTs(ts);
+  } catch (e) { $("tsBox").textContent = "상태를 가져오지 못했습니다: " + e.message; }
+}
+function renderTs(ts) {
+  const ok = ts.installed && ts.state === "Running";
+  $("dTs").className = "dot" + (ok ? " ok" : ts.installed ? " warn" : ""); $("tTs").textContent = !ts.installed ? "Tailscale 미설치" : ok ? "Tailscale " + (ts.ips[0] || "연결됨") : "Tailscale " + ts.state;
+  let h = "";
+  if (!ts.installed) h = `<div class="pill"><span class="dot"></span>설치되어 있지 않음</div><p class="hint">두 PC 를 연결하려면 양쪽에 Tailscale(무료 개인 플랜)이 필요합니다.</p>`;
+  else {
+    h = `<div class="pill"><span class="dot ${ok ? "ok" : "warn"}"></span>${ok ? "연결됨 (Running)" : esc(ts.state) + " — Tailscale 앱에서 로그인하세요"}</div>`;
+    if (ts.ips.length) h += `<div style="margin-top:10px">${ts.ips.map((ip) => copyRow("이 PC", ip)).join("")}</div>`;
+    if (ts.peers.length) h += `<div class="hint">같은 계정의 다른 기기</div><div class="peers">${ts.peers.map((p) => `<div class="peer"><span class="dot ${p.online ? "ok" : ""}"></span><b>${esc(p.name)}</b><span style="color:var(--dim)">${esc(p.os)}</span><span class="grow"></span><code>${esc(p.ip)}</code></div>`).join("")}</div>`;
+  }
+  $("tsBox").innerHTML = h;
+  $("tsInstall").style.display = !ts.installed && INFO && INFO.platform.startsWith("win") ? "" : "none"; $("tsDl").style.display = !ts.installed ? "" : "none";
+  $("tsInstall").disabled = !canEdit; if (ts.install && ts.install.message) $("tsMsg").textContent = ts.install.message;
+}
+$("tsRefresh").onclick = loadTs;
+$("tsInstall").onclick = async () => { const r = await post("/api/tailscale/install"); if (!r) return; $("tsMsg").textContent = r.message;
+  const t = setInterval(async () => { const ts = await api("/api/tailscale"); renderTs(ts); if (!["downloading", "installing"].includes(ts.install.phase)) { clearInterval(t); if (ts.installed) toast("Tailscale 설치 확인됨"); } }, 3000); };
+function renderUrls() {
+  $("obsUrls").innerHTML = copyRow("OBS", INFO.urls.overlay) + copyRow("모니터", INFO.urls.monitor);
+  $("agentUrls").innerHTML = INFO.agent_url.length ? INFO.agent_url.map((u, i) => copyRow(i === 0 && INFO.tailscale.ips.length ? "Tailscale 추천" : "LAN", u)).join("") : `<div class="hint">주소를 찾지 못했습니다.</div>`;
+  $("localUrls").innerHTML = [`http://localhost:${INFO.port}`, ...INFO.local_ips.map((ip) => `http://${ip}:${INFO.port}`), ...INFO.tailscale.ips.map((ip) => `http://${ip}:${INFO.port}`)].map((u) => copyRow("접속", u)).join("");
+}
+
+/* ---------- 서버 설정 ---------- */
+const GENERATE = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("");
+async function loadCfg() {
+  const {config: c} = await api("/api/config");
+  $("fPort").value = c.port; $("fHost").value = c.host; $("fHb").value = c.heartbeat_timeout_sec; $("fHbV").textContent = c.heartbeat_timeout_sec + "초";
+  $("fTok").value = c.auth_token || ""; $("fRemote").classList.toggle("on", !!c.allow_remote_override); $("fLog").value = c.log_level;
+}
+$("fHb").oninput = () => $("fHbV").textContent = $("fHb").value + "초";
+$("fRemote").onclick = (e) => e.target.classList.toggle("on");
+$("tokShow").onclick = () => { const t = $("fTok"); t.type = t.type === "password" ? "text" : "password"; };
+$("tokGen").onclick = () => { $("fTok").value = GENERATE(); $("fTok").type = "text"; };
+$("srvReload").onclick = loadCfg;
+$("srvSave").onclick = async () => {
+  try {
+    const r = await api("/api/config", "PUT", {port: parseInt($("fPort").value), host: $("fHost").value, heartbeat_timeout_sec: parseFloat($("fHb").value),
+      auth_token: $("fTok").value, allow_remote_override: $("fRemote").classList.contains("on"), log_level: $("fLog").value});
+    $("srvMsg").textContent = r.restart_required.length ? `저장됨. 다음 항목은 서버를 재시작해야 적용됩니다: ${r.restart_required.join(", ")}` : "저장했고 바로 적용되었습니다.";
+    toast("서버 설정을 저장했습니다");
+  } catch (e) { $("srvMsg").textContent = "저장 실패: " + e.message; toast("저장 실패"); }
+};
+
+/* ---------- 초기화 ---------- */
+async function init() {
+  pv = new Caption($("cap")); dashCap = new Caption($("dashCap"));
+  INFO = await api("/api/info"); canEdit = INFO.can_edit; $("roBanner").style.display = canEdit ? "none" : "block";
+  document.querySelectorAll("button.b.p,#savePreset,#resetBtn,#qSend,#qHide,#qRecon,#srvSave").forEach((b) => b.disabled = !canEdit);
+  const s = await api("/api/style"); presetsData = s; defaultStyle = s.default; live = s.active; draft = JSON.parse(JSON.stringify(live)); activePreset = s.active_preset;
+  buildControls(); syncControls(); pv.setStyle(draft); dashCap.setStyle(live); renderPresets(); renderPreviewText(); setBg(0);
+  renderUrls(); renderTs(INFO.tailscale);
+  $("aboutBox").innerHTML = `<label>버전</label><div>${INFO.version}</div><label>설치 폴더</label><div><code>${esc(INFO.app_dir)}</code></div><label>설정 파일</label><div><code>${esc(INFO.config_path)}</code></div><label>플랫폼</label><div>${esc(INFO.platform)}</div><label>토큰 인증</label><div>${INFO.auth_required ? "사용 중" : "사용 안 함"}</div>`;
+  await loadCfg(); connect();
+  const h = location.hash.slice(1); if (h && document.getElementById("tab-" + h)) showTab(h);
+  setInterval(() => { if ($("tab-net").classList.contains("on")) loadTs(); }, 15000);
+}
+init().catch((e) => toast("초기화 실패: " + e.message));
+</script>
+</body>
+</html>

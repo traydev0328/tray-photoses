@@ -7,7 +7,7 @@ echo [1/4] 에이전트 exe 빌드
 pushd tray-caption-agent
 pip install -r requirements.txt || goto :fail
 pyinstaller --noconfirm --onefile --windowed --icon=..\installer\icon.ico --name=TrayCaptionAgent ^
-  --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py || goto :fail
+  --add-data "ui;ui" --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py || goto :fail
 popd
 
 echo [2/4] 서버 exe 빌드 (static 폴더 포함)

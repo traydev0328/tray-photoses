@@ -19,12 +19,25 @@ def now_iso() -> str:
 
 
 class WsClient(threading.Thread):
+    @staticmethod
+    def build_url(url: str, token: str = "") -> str:
+        sep = "&" if "?" in url else "?"
+        return url + (f"{sep}token={quote(token)}" if token else "")
+
+    def reconfigure(self, url: str, token: str = "", heartbeat: float | None = None) -> None:
+        """실행 중에 서버 주소/토큰을 바꾸고 즉시 새 주소로 재연결한다."""
+        new = self.build_url(url, token)
+        if heartbeat:
+            self.heartbeat = heartbeat
+        if new != self.url:
+            self.url = new
+            self.force_reconnect()
+
     def __init__(self, url: str, token: str = "", heartbeat: float = 1.0,
                  on_status: Callable[[bool], None] | None = None,
                  max_backoff: float = 15.0):
         super().__init__(daemon=True, name="ws-client")
-        sep = "&" if "?" in url else "?"
-        self.url = url + (f"{sep}token={quote(token)}" if token else "")
+        self.url = self.build_url(url, token)
         self.heartbeat = heartbeat
         self.on_status = on_status or (lambda c: None)
         self.max_backoff = max_backoff
@@ -45,9 +58,11 @@ class WsClient(threading.Thread):
             asyncio.run_coroutine_threadsafe(self._send(self._last), self._loop)
 
     def force_reconnect(self) -> None:
-        if self._loop and self._ws:
+        if self._loop:
             self._fast_retry = True
-            asyncio.run_coroutine_threadsafe(self._ws.close(), self._loop)
+            self._loop.call_soon_threadsafe(self._kick.set)      # 백오프 대기 중이면 즉시 깨운다
+            if self._ws:
+                asyncio.run_coroutine_threadsafe(self._ws.close(), self._loop)
 
     def stop(self) -> None:
         if self._loop and self._stopping:
@@ -80,8 +95,9 @@ class WsClient(threading.Thread):
             self.on_status(c)
 
     async def _main(self) -> None:
-        self._loop = asyncio.get_running_loop()
         self._stopping = asyncio.Event()
+        self._kick = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
         self._ready.set()
         backoff = 1.0
         while not self._stopping.is_set():
@@ -119,9 +135,18 @@ class WsClient(threading.Thread):
             if delay == backoff:
                 backoff = min(backoff * 2, self.max_backoff)   # 1,2,4,8,15 초 (지수 백오프)
             try:
-                await asyncio.wait_for(self._stopping.wait(), timeout=delay)
+                await asyncio.wait_for(self._wait_any(), timeout=delay)
             except asyncio.TimeoutError:
                 pass
+            self._kick.clear()
+
+    async def _wait_any(self) -> None:
+        tasks = [asyncio.ensure_future(self._stopping.wait()), asyncio.ensure_future(self._kick.wait())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in tasks:
+                t.cancel()
 
     def run(self) -> None:
         asyncio.run(self._main())

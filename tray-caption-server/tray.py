@@ -2,11 +2,11 @@
 import os
 import threading
 import time
-import webbrowser
 
 import pystray
 from PIL import Image, ImageDraw
 
+from appwindow import open_window
 from server_settings import app_dir
 
 
@@ -27,7 +27,8 @@ def run_tray(app, url):
 
     icon.menu = pystray.Menu(
         pystray.MenuItem(status_text, None, enabled=False),
-        pystray.MenuItem("모니터 열기", lambda: webbrowser.open(url + "/monitor"), default=True),
+        pystray.MenuItem("설정 열기 (디자인·연결·서버)", lambda: open_window(url + "/settings"), default=True),
+        pystray.MenuItem("모니터 열기", lambda: open_window(url + "/monitor")),
         pystray.MenuItem("오버레이 주소 복사용 열기", lambda: webbrowser.open(url + "/overlay")),
         pystray.MenuItem("로그 폴더 열기", lambda: os.startfile(app_dir() / "logs")),
         pystray.MenuItem("종료", lambda: icon.stop()),

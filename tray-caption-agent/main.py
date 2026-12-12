@@ -26,8 +26,19 @@ class AgentApp:
         self.ws = WsClient(cfg["server_url"], cfg.get("auth_token", ""), cfg["heartbeat_sec"],
                            on_status=lambda c: None)
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status)
+        self.last_snapshot: dict | None = None
+
+    def apply_config(self, new: dict) -> None:
+        """설정 GUI 에서 저장한 값을 재시작 없이 반영 (같은 dict 를 감시 스레드도 공유하므로 제자리 갱신)."""
+        old_url = (self.cfg["server_url"], self.cfg.get("auth_token", ""))
+        self.cfg.update(new)
+        self.ws.reconfigure(self.cfg["server_url"], self.cfg.get("auth_token", ""), self.cfg["heartbeat_sec"])
+        self.watcher.reload_config()
+        if old_url != (self.cfg["server_url"], self.cfg.get("auth_token", "")):
+            log.info("서버 주소 변경 -> 재연결")
 
     def _on_snapshot(self, snap: dict) -> None:
+        self.last_snapshot = snap
         log.info("slide #%s -> %r", snap["slide_index"], snap["current"][:30])
         self.ws.send_update(snap)
 
@@ -56,14 +67,32 @@ class AgentApp:
         self.ws.stop()
 
 
+def already_running(ui_port: int) -> bool:
+    """같은 PC 에서 이미 에이전트가 떠 있는지 설정 서버로 확인 (중복 실행 방지, '설정 열기' 바로가기 지원)."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/api/status", timeout=1) as r:
+            return "server_url" in json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return False
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-tray", action="store_true")
     ap.add_argument("--demo", metavar="PPTX", help="PowerPoint 대신 pptx 파일로 슬라이드쇼를 흉내냄")
     ap.add_argument("--interval", type=float, default=3.0, help="--demo 슬라이드 자동 넘김 간격(초)")
     ap.add_argument("--server", help="config.json 의 server_url 덮어쓰기")
+    ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
+    ap.add_argument("--ui-port", type=int, default=8766, help="설정 화면 포트 (기본 8766)")
     args = ap.parse_args()
 
+    if not args.demo and already_running(args.ui_port):
+        if args.open_settings:
+            from appwindow import open_window
+            open_window(f"http://127.0.0.1:{args.ui_port}")
+        return
     cfg = load_config()
     if args.server:
         cfg["server_url"] = args.server
@@ -79,6 +108,17 @@ def main() -> None:
     app = AgentApp(cfg, factory)
     app.start()
 
+    from settings_server import SettingsServer
+    ui = SettingsServer(app, args.ui_port)
+    try:
+        ui.start()
+    except OSError as e:
+        log.warning("설정 화면을 시작하지 못했습니다: %s", e)
+        ui = None
+    if ui and args.open_settings and not args.no_tray:
+        from appwindow import open_window
+        open_window(ui.url)
+
     if demo_backend:
         def advance():
             n = demo_backend.slide_count()
@@ -91,6 +131,8 @@ def main() -> None:
         threading.Thread(target=advance, daemon=True).start()
 
     if args.no_tray:
+        if ui:
+            print(f"설정 화면: {ui.url}")
         try:
             while True:
                 time.sleep(1)
@@ -98,8 +140,10 @@ def main() -> None:
             app.stop()
         return
 
+    from appwindow import open_window
     from tray_icon import TrayIcon
-    TrayIcon(app.status, app.ws.force_reconnect, app.stop).run()
+    TrayIcon(app.status, app.ws.force_reconnect, app.stop,
+             on_settings=(lambda: open_window(ui.url)) if ui else None).run()
 
 
 if __name__ == "__main__":

@@ -222,10 +222,21 @@ class PptWatcher(threading.Thread):
 
         self.cache = SlideCache(extract, b.slide_count, b.is_hidden)
 
+    def reload_config(self) -> None:
+        """설정(폰트 비율/수동 교체 등)이 바뀌면 캐시를 다시 만들고 현재 슬라이드를 다시 전송한다."""
+        self._reload = True
+        self.poke()
+
     def run(self):
-        poll = float(self.cfg["poll_interval_sec"])
-        retry = float(self.cfg["ppt_retry_sec"])
+        self._reload = getattr(self, "_reload", False)
         while not self._halt.is_set():
+            poll = float(self.cfg["poll_interval_sec"])      # 매 반복마다 읽어서 설정 변경이 즉시 반영됨
+            retry = float(self.cfg["ppt_retry_sec"])
+            if self._reload:
+                self._reload = False
+                if self.backend is not None:
+                    self._build_cache()
+                    self._last_key = None
             if self.backend is None:
                 try:
                     b = self.factory()
