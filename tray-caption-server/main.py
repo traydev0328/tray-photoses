@@ -158,6 +158,11 @@ async def agent_ws(request: web.Request) -> web.WebSocketResponse:
                     await hub.broadcast()
                     log.info("deck %d장 수신 (%s)", len(slides), str(msg.get("name", ""))[:40])
                     await hub._send_all(hub.lite, hub.deck_payload)
+            elif kind == "ctl":
+                # 강단 PC 에이전트의 전역 단축키(자막 끄기 등)를 서버가 대신 실행
+                import deck_api
+                if msg.get("action") in deck_api.AGENT_ALLOWED:
+                    await deck_api.do_action(hub, msg["action"])
             elif kind == "heartbeat":
                 # 지속 연결 확인용. 끊겼다가 복귀한 경우만 상태가 바뀌므로 필요 시 브로드캐스트.
                 pass
@@ -270,9 +275,21 @@ async def watchdog(app: web.Application) -> None:
 
 async def on_startup(app: web.Application) -> None:
     app["watchdog"] = asyncio.create_task(watchdog(app))
+    if app.get("hotkeys_autostart"):                     # 실제 실행(main) 일 때만 전역 단축키 등록 (테스트에서는 등록하지 않음)
+        import deck_api
+        from hotkeys import HotkeyManager
+        loop = asyncio.get_running_loop()
+        hub = app["hub"]
+
+        def on_action(action: str) -> None:
+            asyncio.run_coroutine_threadsafe(deck_api.do_action(hub, action), loop)
+        app["hotkey_mgr"] = HotkeyManager(on_action)
+        await loop.run_in_executor(None, deck_api.apply_hotkeys, app)
 
 
 async def on_shutdown(app: web.Application) -> None:
+    if app.get("hotkey_mgr"):
+        app["hotkey_mgr"].stop()
     app["watchdog"].cancel()
     for ws in list(app["hub"].clients | app["hub"].lite | app["hub"].agents):
         await ws.close()
@@ -287,7 +304,10 @@ async def no_cache_mw(request: web.Request, handler):
 
 
 def create_app(cfg: dict | None = None, style_path=None, config_file=None) -> web.Application:
+    from server_settings import DEFAULTS
     cfg = cfg or load_config()
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)                         # 누락된 설정은 기본값으로 (구버전 config.json 호환)
     app = web.Application(middlewares=[no_cache_mw])
     sp = style_path if style_path is not None else app_dir() / "style.json"
     app["hub"] = Hub(cfg, sp, review_path=Path(sp).parent / "review.json")
@@ -336,6 +356,7 @@ def main() -> None:
         return
     setup_logging(cfg["log_level"])
     app = create_app(cfg)
+    app["hotkeys_autostart"] = True
     url = f"http://localhost:{cfg['port']}"
     log.info("TRAY CAPTION Server  %s/overlay  %s/monitor", url, url)
 

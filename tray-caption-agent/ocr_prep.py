@@ -147,6 +147,24 @@ class OcrPrep:
         self._queued.add((key, idx))
         self._q.put((prio, next(self._seq), key, idx, png, cache_key))
 
+    def warm_up(self, delay: float = 2.0) -> None:
+        """프로그램 시작 직후(PPT 를 열기 전) 엔진을 미리 불러오고 더미 이미지로 한 번 돌려 둔다 -> 첫 PPT 를 열 때 모델 로드 대기가 없다."""
+        def go():
+            if self._halt.wait(delay) or self.engine is None or self.cfg.get("ocr_mode", "auto") == "off":
+                return
+            try:
+                self.state = "loading"
+                self.engine.load()
+                import numpy as np
+                self.engine.recognize(np.full((96, 320, 3), 255, dtype="uint8"))
+                if self.state == "loading":
+                    self.state = "ready"
+                log.info("OCR 엔진 예열 완료")
+            except Exception as e:      # noqa: BLE001
+                self.state, self.message = "error", f"{type(e).__name__}: {e}"
+                log.warning("OCR 예열 실패: %s", e)
+        threading.Thread(target=go, daemon=True, name="ocr-warmup").start()
+
     def reprioritize(self, key: str, idx: int, png: str, cache_key: str) -> None:
         """이미 큐에 있어도 급한 우선순위로 다시 넣는다 (중복 처리는 결과 존재 검사로 건너뜀)."""
         self._q.put((-1, next(self._seq), key, idx, png, cache_key))

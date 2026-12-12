@@ -75,6 +75,15 @@ class SettingsServer:
                 "autostart": autostart.is_enabled(), "autostart_supported": autostart.supported(),
                 "version": VERSION, "app_dir": str(app_dir())}
 
+    def hotkeys_view(self) -> dict:
+        from agent_settings import DEFAULTS
+        a = self.app
+        local = a.hotkeys_local_server()
+        return {"enabled": bool(a.cfg.get("hotkeys_enabled", True)), "bindings": a.cfg.get("hotkeys", {}),
+                "defaults": DEFAULTS["hotkeys"], "actions": a.HK_ACTIONS,
+                "status": a.hk.status, "supported": a.hk.supported and not local,
+                "active": bool(a.hk._thread), "note": "같은 PC 의 서버가 단축키를 처리합니다" if local else ""}
+
     def ocr_status(self) -> dict:
         a = self.app
         ocr = getattr(a, "ocr", None)
@@ -162,6 +171,8 @@ class SettingsServer:
                     self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg}})
                 elif path == "/api/tailscale":
                     self._json(srv.ts_status())
+                elif path == "/api/hotkeys":
+                    self._json(srv.hotkeys_view())
                 elif path == "/api/ocr":
                     q = parse_qs(urlparse(self.path).query)
                     d = srv.ocr_status()
@@ -199,6 +210,22 @@ class SettingsServer:
                     log.info("설정 저장/적용: %s", changed)
                     self._json({"ok": True, "changed": changed,
                                 "restart_required": [k for k in changed if k == "log_level"]})
+                elif path == "/api/hotkeys" and self.command == "PUT":
+                    import hotkeys as hk
+                    nb, errs = hk.validate_bindings(body.get("bindings", a.cfg.get("hotkeys", {})), set(a.HK_ACTIONS))
+                    if errs:
+                        return self._json({"ok": False, "errors": errs}, 400)
+                    new = {"hotkeys": nb}
+                    if isinstance(body.get("enabled"), bool):
+                        new["hotkeys_enabled"] = body["enabled"]
+                    merged = dict(a.cfg, **new)
+                    try:
+                        save_config(merged)
+                    except OSError as e:
+                        return self._json({"ok": False, "errors": [f"config.json 저장 실패: {e}"]}, 500)
+                    a.cfg.update(new)
+                    a.apply_hotkeys()
+                    self._json({"ok": True, **srv.hotkeys_view()})
                 elif path == "/api/ocr/rerun":
                     ocr, prep = a.ocr, a.watcher.prepper
                     ocr._disk.clear(); ocr._dirty = True

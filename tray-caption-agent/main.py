@@ -34,6 +34,8 @@ class AgentApp:
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
                                   on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
+        from hotkeys import HotkeyManager
+        self.hk = HotkeyManager(self._on_hotkey)
 
     def apply_config(self, new: dict) -> None:
         """설정 GUI 에서 저장한 값을 재시작 없이 반영 (같은 dict 를 감시 스레드도 공유하므로 제자리 갱신)."""
@@ -68,12 +70,38 @@ class AgentApp:
             return "ok", "연결됨 · 슬라이드쇼 대기 중"
         return "ok", f"연결됨 · {self.ppt_detail}"
 
+    HK_ACTIONS = {"toggle_hide": "자막 끄기/켜기", "toggle_freeze": "자막 고정/해제", "approve": "현재 가사 승인",
+                  "prev": "이전 슬라이드", "next": "다음 슬라이드", "first": "처음 슬라이드", "last": "마지막 슬라이드",
+                  "reload_overlay": "오버레이 새로고침"}
+
+    def _on_hotkey(self, action: str) -> None:
+        if action in ("next", "prev", "first", "last"):
+            self.watcher.command(action)                 # 이 PC 의 PowerPoint 를 직접 넘김
+        elif not self.ws.send_ctl(action):
+            log.warning("단축키 %s: 서버에 연결되어 있지 않아 무시됨", action)
+
+    def hotkeys_local_server(self) -> bool:
+        from urllib.parse import urlparse
+        host = (urlparse(self.cfg.get("server_url", "")).hostname or "").lower()
+        return host in ("localhost", "127.0.0.1", "::1")
+
+    def apply_hotkeys(self) -> None:
+        """같은 PC 에 서버가 있으면(1대 모드) 서버가 같은 단축키를 처리하므로 여기서는 등록하지 않는다 (중복 충돌 방지)."""
+        if self.hotkeys_local_server():
+            self.hk.apply({}, False)
+            self.hk.status = {}
+            return
+        self.hk.apply(self.cfg.get("hotkeys", {}), bool(self.cfg.get("hotkeys_enabled", True)))
+
     def start(self):
         self.ws.start()
         self.ws.wait_ready()
         self.watcher.start()
+        threading.Thread(target=self.apply_hotkeys, daemon=True, name="hotkeys-init").start()
+        self.ocr.warm_up()
 
     def stop(self):
+        self.hk.stop()
         self.watcher.stop()
         self.ocr.stop()
         self.ws.stop()

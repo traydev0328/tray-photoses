@@ -153,3 +153,64 @@ async def test_ctl_blocked_from_other_origin_and_remote(tmp_path):
             assert r.status == 403
     finally:
         await runner.cleanup()
+
+
+def test_hotkeys_files_identical_and_validation():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    assert (root / "tray-caption-agent" / "hotkeys.py").read_bytes() == (root / "tray-caption-server" / "hotkeys.py").read_bytes()
+    import hotkeys as hk
+    assert hk.parse_combo("Ctrl+Alt+E") == (3, ord("E"))
+    assert hk.normalize("ctrl+alt+left") == "Ctrl+Alt+Left" and hk.normalize("f9") == "F9" and hk.normalize("e") == "E"
+    assert hk.parse_combo("Ctrl+") is None and hk.parse_combo("") is None and hk.parse_combo("Foo+E") is None
+    ok, errs = hk.validate_bindings({"toggle_hide": "ctrl+alt+e", "approve": "Ctrl+Alt+E", "x": "F1", "next": "Bad+K", "prev": ""},
+                                    {"toggle_hide", "approve", "next", "prev"})
+    assert ok == {"toggle_hide": "Ctrl+Alt+E"} and len(errs) == 3, (ok, errs)
+
+
+async def test_hotkeys_api_saves_and_validates_and_agent_ctl(tmp_path):
+    runner, app, port = await start(tmp_path, {"allow_remote_override": True})
+    base = f"http://127.0.0.1:{port}"
+    try:
+        async with aiohttp.ClientSession() as http:
+            v = await (await http.get(base + "/api/hotkeys")).json()
+            assert v["bindings"]["toggle_hide"] == "Ctrl+Alt+E" and "toggle_hide" in v["actions"]
+            r = await http.put(base + "/api/hotkeys", json={"bindings": {"toggle_hide": "F9", "next": "f9"}})
+            assert r.status == 400                                          # 중복
+            r = await http.put(base + "/api/hotkeys", json={"bindings": {"toggle_hide": "e", "approve": "Ctrl+Shift+A"}, "enabled": True})
+            assert r.status == 200 and (await r.json())["bindings"] == {"toggle_hide": "E", "approve": "Ctrl+Shift+A"}
+            assert json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))["hotkeys"]["toggle_hide"] == "E"
+            # 에이전트(강단 PC 단축키)가 보내는 ctl 로 서버 자막이 꺼진다. 허용되지 않은 동작은 무시.
+            sa, agent = await _agent(port)
+            await agent.send_json({"type": "ctl", "action": "toggle_hide"})
+            await asyncio.sleep(0.15)
+            assert (await (await http.get(base + "/state")).json())["hidden"] is True
+            await agent.send_json({"type": "ctl", "action": "next"})          # 서버를 통해 되돌려 보내는 것은 막는다
+            await agent.send_json({"type": "ctl", "action": "rm -rf"})
+            await asyncio.sleep(0.15)
+            await agent.close(); await sa.close()
+    finally:
+        await runner.cleanup()
+
+
+import sys as _sys
+import pytest as _pytest
+
+
+@_pytest.mark.skipif(_sys.platform != "win32", reason="RegisterHotKey 는 Windows 전용 (CI windows-latest 에서 실행)")
+def test_windows_register_and_conflict():
+    """실제 Windows: 조합을 등록/해제할 수 있고, 같은 조합을 두 번 등록하면 두 번째는 충돌로 보고된다."""
+    from hotkeys import HotkeyManager
+    a, b = HotkeyManager(lambda x: None), HotkeyManager(lambda x: None)
+    try:
+        assert a.apply({"toggle_hide": "Ctrl+Alt+Shift+F11"}) == {"toggle_hide": "ok"}
+        st = b.apply({"toggle_hide": "Ctrl+Alt+Shift+F11", "approve": "Ctrl+Alt+Shift+F12"})
+        assert st["toggle_hide"] != "ok" and "이미 사용" in st["toggle_hide"]
+        assert st["approve"] == "ok"
+    finally:
+        a.stop(); b.stop()
+    c = HotkeyManager(lambda x: None)                          # 해제 후 다시 등록 가능
+    try:
+        assert c.apply({"toggle_hide": "Ctrl+Alt+Shift+F11"}) == {"toggle_hide": "ok"}
+    finally:
+        c.stop()

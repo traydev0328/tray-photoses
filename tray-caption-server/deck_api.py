@@ -8,6 +8,7 @@ POST /api/review/undo     {"hash": "..."}  (승인/수정 기록 취소)
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -17,6 +18,7 @@ log = logging.getLogger("tray-caption-server.deck")
 ACTIONS = {"toggle_hide", "hide", "show", "toggle_freeze", "freeze", "unfreeze", "next", "prev", "first", "last",
            "approve", "reconnect", "reload_overlay"}
 AGENT_CMDS = {"next", "prev", "first", "last"}
+AGENT_ALLOWED = {"toggle_hide", "hide", "show", "toggle_freeze", "approve", "reload_overlay"}   # 에이전트가 서버에 요청할 수 있는 동작
 
 
 def _guard(request: web.Request) -> None:
@@ -57,12 +59,8 @@ async def _refresh(hub) -> None:
         await hub._send_all(hub.lite, hub.deck_payload)
 
 
-async def ctl(request: web.Request) -> web.Response:
-    _guard(request)
-    hub = request.app["hub"]
-    action = (await _body(request)).get("action")
-    if action not in ACTIONS:
-        raise web.HTTPBadRequest(text="unknown action")
+async def do_action(hub, action: str) -> dict:
+    """컨트롤 덱/단축키/에이전트가 공통으로 쓰는 동작 실행."""
     s = hub.state
     res: dict = {"ok": True, "action": action}
     if action in ("toggle_hide", "hide", "show"):
@@ -77,13 +75,13 @@ async def ctl(request: web.Request) -> web.Response:
         if not res["agents"]:
             res["ok"] = False
             res["error"] = "에이전트가 연결되어 있지 않습니다"
-        return web.json_response(res)
+        return res
     elif action == "approve":
         h = s.review.get("hash")
         if h:
             hub.reviews.approve(h)
             await _refresh(hub)
-        return web.json_response(res | {"review": s.review})
+        return res | {"review": s.review}
     elif action == "reconnect":
         res["agents"] = await _agents(hub, {"type": "reconnect"})
     elif action == "reload_overlay":
@@ -91,7 +89,16 @@ async def ctl(request: web.Request) -> web.Response:
     log.info("ctl %s", action)
     await hub.broadcast()
     res["hidden"], res["frozen"] = s.hidden, s.frozen
-    return web.json_response(res)
+    return res
+
+
+async def ctl(request: web.Request) -> web.Response:
+    _guard(request)
+    hub = request.app["hub"]
+    action = (await _body(request)).get("action")
+    if action not in ACTIONS:
+        raise web.HTTPBadRequest(text="unknown action")
+    return web.json_response(await do_action(hub, action))
 
 
 async def review_list(request: web.Request) -> web.Response:
@@ -141,7 +148,55 @@ async def review_undo(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+HOTKEY_ACTIONS = {"toggle_hide": "자막 끄기/켜기", "toggle_freeze": "자막 고정/해제", "approve": "현재 가사 승인",
+                  "prev": "이전 슬라이드", "next": "다음 슬라이드", "first": "처음 슬라이드", "last": "마지막 슬라이드",
+                  "reconnect": "에이전트 재연결", "reload_overlay": "오버레이 새로고침"}
+
+
+def _hk_view(app) -> dict:
+    import hotkeys as hk
+    from server_settings import DEFAULTS
+    hub, mgr = app["hub"], app.get("hotkey_mgr")
+    return {"enabled": bool(hub.cfg.get("hotkeys_enabled", True)), "bindings": hub.cfg.get("hotkeys", {}),
+            "defaults": DEFAULTS["hotkeys"], "actions": HOTKEY_ACTIONS,
+            "status": mgr.status if mgr else {}, "supported": bool(mgr and mgr.supported) if mgr else False,
+            "active": bool(mgr and mgr._thread)}
+
+
+def apply_hotkeys(app) -> None:
+    mgr = app.get("hotkey_mgr")
+    if mgr:
+        hub = app["hub"]
+        mgr.apply(hub.cfg.get("hotkeys", {}), bool(hub.cfg.get("hotkeys_enabled", True)))
+
+
+async def hotkeys_get(request: web.Request) -> web.Response:
+    return web.json_response(_hk_view(request.app))
+
+
+async def hotkeys_put(request: web.Request) -> web.Response:
+    _guard(request)
+    import hotkeys as hk
+    from server_settings import save_config
+    hub = request.app["hub"]
+    b = await _body(request)
+    new_b, errs = hk.validate_bindings(b.get("bindings", hub.cfg.get("hotkeys", {})), set(HOTKEY_ACTIONS))
+    if errs:
+        return web.json_response({"ok": False, "errors": errs}, status=400)
+    hub.cfg["hotkeys"] = new_b
+    if "enabled" in b and isinstance(b["enabled"], bool):
+        hub.cfg["hotkeys_enabled"] = b["enabled"]
+    try:
+        save_config(hub.cfg, request.app.get("config_file"))
+    except OSError as e:
+        return web.json_response({"ok": False, "errors": [f"저장 실패: {e}"]}, status=500)
+    await asyncio.get_running_loop().run_in_executor(None, apply_hotkeys, request.app)
+    return web.json_response({"ok": True, **_hk_view(request.app)})
+
+
 def setup(app: web.Application) -> None:
+    app.router.add_get("/api/hotkeys", hotkeys_get)
+    app.router.add_put("/api/hotkeys", hotkeys_put)
     r = app.router
     r.add_post("/api/ctl", ctl)
     r.add_get("/api/review", review_list)

@@ -59,6 +59,13 @@ class WsClient(threading.Thread):
         if self._loop and self.connected:
             asyncio.run_coroutine_threadsafe(self._send(self._last), self._loop)
 
+    def send_ctl(self, action: str) -> bool:
+        """강단 PC 의 전역 단축키 → 서버에 동작 요청 (자막 끄기/고정/승인 등)."""
+        if self._loop and self.connected:
+            asyncio.run_coroutine_threadsafe(self._send({"type": "ctl", "action": action}), self._loop)
+            return True
+        return False
+
     def send_deck(self, deck: dict) -> None:
         """PPT 전체 가사 목록 (오버레이가 미리 렌더링). 재연결 시 다시 보낸다."""
         self._deck = dict(deck, type="deck")

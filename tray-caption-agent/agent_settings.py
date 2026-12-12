@@ -32,6 +32,9 @@ DEFAULTS = {
     "ocr_min_conf": 0.5,             # 인식 신뢰도 하한
     "ocr_text_min_pt": 28,           # 이 크기(pt)보다 작은 PPT 글자만 있으면 이미지 가사로 본다
     "ocr_export_width": 1920,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
+    "hotkeys_enabled": True,         # 전역 단축키 (설정 > 단축키). 같은 PC 에 서버가 있으면 서버가 처리
+    "hotkeys": {"toggle_hide": "Ctrl+Alt+E", "toggle_freeze": "Ctrl+Alt+F", "approve": "Ctrl+Alt+A",
+                "prev": "Ctrl+Alt+Left", "next": "Ctrl+Alt+Right"},
     "log_level": "INFO",
 }
 

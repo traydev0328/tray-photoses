@@ -330,3 +330,26 @@ async def test_control_deck_command_steps_slides_and_snapshot_has_review(image_d
     w.command("prev"); w.command("first")
     assert await wait_for(lambda: got[-1]["slide_index"] == 1)
     w.stop(); ocr.stop()
+
+
+def test_warm_up_loads_engine_before_first_ppt(tmp_path):
+    """프로그램 시작 직후 OCR 엔진을 미리 불러오고 한 번 돌려 둔다 (첫 PPT 를 열 때 모델 로드 대기 제거)."""
+    from ocr_prep import OcrPrep
+    calls = []
+
+    class FakeEngine:
+        name = "fake"; loaded = False
+        def load(self): calls.append("load"); self.loaded = True
+        def recognize(self, img): calls.append("rec"); return []
+    cfg = {"ocr_mode": "auto"}
+    o = OcrPrep(cfg, engine=FakeEngine(), cache_path=tmp_path / "c.json")
+    o.warm_up(delay=0.0)
+    t0 = time.time()
+    while "rec" not in calls and time.time() - t0 < 3:
+        time.sleep(0.02)
+    assert calls[:2] == ["load", "rec"] and o.state == "ready"
+    o.stop()
+    o2 = OcrPrep({"ocr_mode": "off"}, engine=FakeEngine(), cache_path=tmp_path / "c2.json")
+    n = len(calls); o2.warm_up(delay=0.0); time.sleep(0.2)
+    assert len(calls) == n                                     # 끔 모드에서는 예열하지 않는다
+    o2.stop()
