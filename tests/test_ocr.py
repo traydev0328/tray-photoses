@@ -353,3 +353,36 @@ def test_warm_up_loads_engine_before_first_ppt(tmp_path):
     n = len(calls); o2.warm_up(delay=0.0); time.sleep(0.2)
     assert len(calls) == n                                     # 끔 모드에서는 예열하지 않는다
     o2.stop()
+
+
+def test_lyric_dict_fixes_misreads_and_spacing():
+    from lyric_dict import LyricDict
+    d = LyricDict()
+    d.add(["1. 내가 누려왔던 모든 것들이", "8.내가 이 땅에 태어나 사는 것", "고추를 먹는 사람들 모두 다 함께"])
+    assert d.snap("내가누려왔던모든것들이") == "내가 누려왔던 모든 것들이"             # 띄어쓰기 복원
+    assert d.snap("고주를 먹는 사람들 모두 다 함께") == "고추를 먹는 사람들 모두 다 함께"   # 한 글자 오인식 교정
+    assert d.snap("내기 누려왔던 모은 것들이") == "내가 누려왔던 모든 것들이"           # 두 글자 오인식(긴 줄)
+    assert d.snap("완전히 다른 가사입니다 정말로") == "완전히 다른 가사입니다 정말로"     # 다른 줄은 건드리지 않는다
+    assert d.snap("할렐루야") == "할렐루야"                                            # 너무 짧으면 교정 안 함
+    d.add(["고추를 먹는 사람들 모두 다 함께 (사용자)"], user=True)
+    assert len(d) == 4
+
+
+async def test_dict_built_from_deck_text_corrects_ocr_and_user_dict(image_deck, tmp_path, engine):
+    """PPT 글자 슬라이드의 가사가 사전이 되어, 같은 가사를 OCR 이 틀리게 읽어도 고친다. 사용자 사전도 같은 방식."""
+    from ocr_prep import OcrPrep
+    from ocr_text import OcrLine
+    from ppt_watcher import PptWatcher, PptxBackend
+    cfg = {"font_size_ratio": 0.8, "poll_interval_sec": 0.05, "ppt_retry_sec": 0.2, "manual_overrides": {},
+           "ocr_mode": "auto", "ocr_height_ratio": 0.7, "ocr_min_conf": 0.5, "ocr_text_min_pt": 28, "ocr_export_width": 1280}
+    backend = PptxBackend(str(image_deck))
+    ocr = OcrPrep(cfg, engine=engine, cache_path=tmp_path / "ocr_cache.json")
+    decks = []
+    w = PptWatcher(lambda: backend, cfg, lambda s: None, lambda s, d: None, ocr=ocr, on_deck=decks.append)
+    w.start()
+    assert await wait_for(lambda: decks, timeout=40)
+    assert len(ocr.dictionary) >= 1                      # 2번 슬라이드(글자 가사)가 사전에 들어갔다
+    n = w.reload_user_dict("내가 누려왔던 모든 것들이\n내가 지나왔던 모든 시간이")
+    assert n == 2
+    assert await wait_for(lambda: len(decks) >= 2 and decks[-1]["slides"][0] == "내가 누려왔던 모든 것들이\n내가 지나왔던 모든 시간이", timeout=20), decks[-1]["slides"][0]
+    w.stop(); ocr.stop()

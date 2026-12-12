@@ -173,6 +173,13 @@ class SettingsServer:
                     self._json(srv.ts_status())
                 elif path == "/api/hotkeys":
                     self._json(srv.hotkeys_view())
+                elif path == "/api/dict":
+                    d = srv.app.ocr.dictionary
+                    try:
+                        txt = srv.app.dict_path.read_text(encoding="utf-8")
+                    except OSError:
+                        txt = ""
+                    self._json({"text": txt, "user_lines": len(d._user), "total_lines": len(d)})
                 elif path == "/api/ocr":
                     q = parse_qs(urlparse(self.path).query)
                     d = srv.ocr_status()
@@ -210,6 +217,17 @@ class SettingsServer:
                     log.info("설정 저장/적용: %s", changed)
                     self._json({"ok": True, "changed": changed,
                                 "restart_required": [k for k in changed if k == "log_level"]})
+                elif path == "/api/dict" and self.command == "PUT":
+                    txt = body.get("text", "")
+                    if not isinstance(txt, str) or len(txt) > 400_000:
+                        return self._json({"ok": False, "errors": ["텍스트가 너무 깁니다 (40만 자 이하)"]}, 400)
+                    try:
+                        from agent_settings import atomic_write_text
+                        atomic_write_text(a.dict_path, txt)
+                    except Exception as e:      # noqa: BLE001
+                        return self._json({"ok": False, "errors": [f"저장 실패: {e}"]}, 500)
+                    n = a.watcher.reload_user_dict(txt)
+                    self._json({"ok": True, "user_lines": n, "total_lines": len(a.ocr.dictionary)})
                 elif path == "/api/hotkeys" and self.command == "PUT":
                     import hotkeys as hk
                     nb, errs = hk.validate_bindings(body.get("bindings", a.cfg.get("hotkeys", {})), set(a.HK_ACTIONS))

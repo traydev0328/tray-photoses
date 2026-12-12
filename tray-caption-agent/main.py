@@ -34,6 +34,12 @@ class AgentApp:
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
                                   on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
+        self.dict_path = app_dir() / "lyrics_dict.txt"
+        try:
+            if self.dict_path.exists():
+                self.ocr.dictionary.add(self.dict_path.read_text(encoding="utf-8").splitlines(), user=True)
+        except OSError:
+            pass
         from hotkeys import HotkeyManager
         self.hk = HotkeyManager(self._on_hotkey)
 

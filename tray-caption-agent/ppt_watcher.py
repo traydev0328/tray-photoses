@@ -327,6 +327,7 @@ class PptWatcher(threading.Thread):
         self._cmds = deque(maxlen=20)
         self.on_deck = on_deck                           # 전체 가사 목록(미리 렌더링용) 전달
         self._deck_pub: dict = {}
+        self._dict_scan: dict[str, dict] = {}            # 덱별 사전 만들기 진행 상황
         self._deck_sent = None
         self._last_change = 0.0
         self.factory = backend_factory
@@ -466,7 +467,8 @@ class PptWatcher(threading.Thread):
         focus = (b.presentation_key(), pos) if pos is not None else None
         idle = pos is None or time.monotonic() - self._last_change > 1.0
         self.prepper.step(b, focus, idle)
-        if self.on_deck and idle:
+        dict_ready = self._scan_dict(b) if idle or focus is None else True
+        if self.on_deck and idle and dict_ready:
             try:
                 self._publish_deck(b, focus)
             except Exception:
@@ -496,6 +498,49 @@ class PptWatcher(threading.Thread):
             return self.ocr.flags(key, i) or []
         except Exception:
             return []
+
+    def _scan_dict(self, b) -> bool:
+        """같은 PPT 의 모든 글자 가사 줄을 가사 사전에 모은다 (OCR 오인식 교정용). 끝났으면 True."""
+        if self.ocr is None or not self.cfg.get("ocr_use_dict", True):
+            return True
+        listed = getattr(self.prepper, "_list", [])
+        all_done = True
+        t_end = time.monotonic() + 0.02
+        for d in listed:
+            sc = self._dict_scan.setdefault(d["key"], {"i": 1, "count": d["count"], "mtime": d["mtime"], "added": 0, "done": False})
+            if sc["count"] != d["count"] or sc["mtime"] != d["mtime"]:
+                sc.update(i=1, count=d["count"], mtime=d["mtime"], added=0, done=False)
+            if sc["done"]:
+                continue
+            all_done = False
+            while sc["i"] <= sc["count"] and time.monotonic() < t_end:
+                try:
+                    shapes = b.slide_shapes(sc["i"], d["key"] or None)
+                    sc["added"] += self.ocr.dictionary.add([s.text for s in shapes if s.text and s.text.strip()])
+                except Exception:
+                    pass
+                sc["i"] += 1
+            if sc["i"] > sc["count"]:
+                sc["done"] = True
+                if sc["added"]:
+                    log.info("가사 사전: %s 에서 %d줄 추가 (전체 %d줄)", d["name"], sc["added"], len(self.ocr.dictionary))
+                    self._dict_changed()
+            break
+        return all_done
+
+    def _dict_changed(self) -> None:
+        """사전이 늘었으니 이미 만든 가사 캐시를 버리고 현재 슬라이드/전체 목록을 다시 계산한다."""
+        self._reload = True
+        self._deck_pub = {}
+        self.poke()
+
+    def reload_user_dict(self, text: str) -> int:
+        d = self.ocr.dictionary
+        d._lines = {k: v for k, v in d._lines.items() if k not in d._user}
+        d._user.clear()
+        n = d.add(text.splitlines(), user=True)
+        self._dict_changed()
+        return n
 
     def _publish_deck(self, b, focus) -> None:
         """PPT 를 열면 모든 슬라이드의 최종 가사를 한 번에 모아 서버(→ 오버레이)로 보내 미리 렌더링하게 한다."""

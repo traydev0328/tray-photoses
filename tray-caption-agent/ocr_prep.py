@@ -59,6 +59,8 @@ class OcrPrep:
         self.cfg = cfg
         self.on_ready = on_ready
         self.engine = engine
+        from lyric_dict import LyricDict
+        self.dictionary = LyricDict(float(cfg.get("ocr_snap_ratio", 0.84)))      # 가사 사전(같은 PPT 글자 + 사용자 사전)
         self.cache_path = cache_path
         self._res: dict[tuple[str, int], tuple[list[OcrLine], int, int]] = {}
         self._disk: dict[str, dict] = {}
@@ -119,8 +121,9 @@ class OcrPrep:
         if r is None:
             return None
         lines, w, h = r
-        return select_lyrics(lines, h, float(self.cfg.get("ocr_height_ratio", 0.6)),
+        text = select_lyrics(lines, h, float(self.cfg.get("ocr_height_ratio", 0.7)),
                              float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
+        return self.dictionary.snap(text) if self.cfg.get("ocr_use_dict", True) else text
 
     def flags(self, key: str, idx: int) -> list[str] | None:
         """1단 자동 검수 의심 사유 (OCR 슬라이드만). 아직 준비 안 됐으면 None."""
@@ -128,7 +131,7 @@ class OcrPrep:
         if r is None:
             return None
         lines, w, h = r
-        rows = select_rows(lines, h, float(self.cfg.get("ocr_height_ratio", 0.6)),
+        rows = select_rows(lines, h, float(self.cfg.get("ocr_height_ratio", 0.7)),
                            float(self.cfg.get("ocr_min_conf", 0.5)), image_w=w)
         return review_flags(rows, float(self.cfg.get("review_min_conf", 0.9)))
 

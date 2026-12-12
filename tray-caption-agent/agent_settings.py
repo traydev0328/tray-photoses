@@ -28,9 +28,11 @@ DEFAULTS = {
     "heartbeat_sec": 1.0,
     "manual_overrides": {},          # {"12": "텍스트", "파일명.pptx#3": "텍스트"}
     "ocr_mode": "auto",              # auto: PPT 글자가 없는 이미지 슬라이드만 / always: 그림 있는 슬라이드 항상 / off
-    "ocr_height_ratio": 0.6,         # OCR 줄 높이가 가장 큰 줄의 이 비율 이상일 때만 가사 (로고/쪽번호 제외)
+    "ocr_height_ratio": 0.7,         # OCR 줄 높이가 가장 큰 줄의 이 비율 이상일 때만 가사 (로고/쪽번호 제외)
     "ocr_min_conf": 0.5,             # 인식 신뢰도 하한
     "ocr_text_min_pt": 28,           # 이 크기(pt)보다 작은 PPT 글자만 있으면 이미지 가사로 본다
+    "ocr_use_dict": True,            # 같은 PPT 의 글자 가사 + 사용자 사전으로 OCR 오인식 교정
+    "ocr_snap_ratio": 0.84,          # 교정 유사도 기준 (낮을수록 더 많이 고침)
     "ocr_export_width": 1920,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
     "hotkeys_enabled": True,         # 전역 단축키 (설정 > 단축키). 같은 PC 에 서버가 있으면 서버가 처리
     "hotkeys": {"toggle_hide": "Ctrl+Alt+E", "toggle_freeze": "Ctrl+Alt+F", "approve": "Ctrl+Alt+A",
@@ -112,6 +114,12 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
             new["ocr_export_width"] = v
         else:
             errs.append("OCR 이미지 가로 해상도는 640~2560 사이 정수여야 합니다")
+    num("ocr_snap_ratio", 0.6, 0.98, "가사 사전 교정 기준")
+    if "ocr_use_dict" in raw:
+        if isinstance(raw["ocr_use_dict"], bool):
+            new["ocr_use_dict"] = raw["ocr_use_dict"]
+        else:
+            errs.append("ocr_use_dict 는 true/false 여야 합니다")
     if "ocr_mode" in raw:
         if raw["ocr_mode"] in ("auto", "always", "off"):
             new["ocr_mode"] = raw["ocr_mode"]
@@ -141,3 +149,19 @@ def setup_logging(level: str = "INFO") -> None:
         handlers.append(logging.StreamHandler())
     logging.basicConfig(level=getattr(logging, level.upper(), logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", handlers=handlers)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    import os
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="dict.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
