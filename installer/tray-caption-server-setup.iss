@@ -5,7 +5,7 @@
 [Setup]
 AppId={{2F9A1B77-8C3D-4E55-A1D2-9B4E6C7D0F13}
 AppName={#AppName}
-AppVersion=1.0.0
+AppVersion=1.1.0
 DefaultDirName={autopf}\TRAY CAPTION Server
 DefaultGroupName={#AppName}
 OutputDir=Output
@@ -16,6 +16,8 @@ Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
 WizardStyle=modern
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -27,12 +29,13 @@ Source: "..\tray-caption-server\config.json"; DestDir: "{app}"; Flags: onlyifdoe
 Source: "..\tray-caption-server\static\*"; DestDir: "{app}\static"; Flags: ignoreversion
 
 [Dirs]
+Name: "{app}"; Permissions: users-modify
 Name: "{app}\logs"; Permissions: users-modify
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\모니터 열기"; Filename: "http://localhost:8765/monitor"
-Name: "{group}\설정 파일(config.json) 열기"; Filename: "notepad.exe"; Parameters: """{app}\config.json"""
+Name: "{group}\설정 열기"; Filename: "{app}\{#AppExe}"; Parameters: "--open-settings"
 Name: "{group}\제거"; Filename: "{uninstallexe}"
 
 [Registry]
@@ -41,24 +44,66 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 ; 방화벽: Tailscale 대역(100.64.0.0/10) 및 로컬 PC 에서 오는 트래픽만 허용
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""TRAY CAPTION Server (Tailscale)"" dir=in action=allow protocol=TCP localport=8765 remoteip=100.64.0.0/10,127.0.0.1"; Flags: runhidden
-Filename: "{app}\{#AppExe}"; Description: "TRAY CAPTION Server 지금 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Parameters: "--open-settings"; Description: "TRAY CAPTION Server 실행하고 설정 화면 열기"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""TRAY CAPTION Server (Tailscale)"""; Flags: runhidden
 
+[Tasks]
+Name: "tailscale"; Description: "Tailscale 자동 설치 (두 PC 를 안전하게 연결하는 무료 VPN · 이미 설치되어 있으면 표시되지 않음)"; Check: NeedTailscale
+
 [Code]
+var
+  DownloadPage: TDownloadWizardPage;
+  TailscaleReady: Boolean;
+
+function NeedTailscale(): Boolean;
+begin
+  Result := not (FileExists(ExpandConstant('{commonpf64}\Tailscale\tailscale.exe')) or
+                 FileExists(ExpandConstant('{commonpf32}\Tailscale\tailscale.exe')));
+end;
+
+procedure InitializeWizard();
+begin
+  DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc), nil);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;   { 다운로드에 실패해도 설치는 계속 진행한다 (Tailscale 은 나중에 앱에서 설치 가능) }
+  if (CurPageID = wpReady) and WizardIsTaskSelected('tailscale') then
+  begin
+    TailscaleReady := False;
+    DownloadPage.Clear;
+    DownloadPage.Add('https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi', 'tailscale-setup.msi', '');
+    DownloadPage.Show;
+    try
+      try
+        DownloadPage.Download;
+        TailscaleReady := True;
+      except
+        if DownloadPage.AbortedByUser then
+          Log('Tailscale download aborted by user')
+        else
+          SuppressibleMsgBox('Tailscale 설치 파일을 내려받지 못했습니다.' + #13#10 +
+            '프로그램 설치는 계속 진행됩니다. 나중에 프로그램의 설정 화면에서 설치할 수 있습니다.' + #13#10#13#10 +
+            GetExceptionMessage, mbError, MB_OK, IDOK);
+      end;
+    finally
+      DownloadPage.Hide;
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var ResultCode: Integer;
 begin
-  if CurStep = ssPostInstall then
+  if (CurStep = ssPostInstall) and TailscaleReady then
   begin
-    if not FileExists(ExpandConstant('{pf}\Tailscale\tailscale.exe')) then
-      if MsgBox('Tailscale 이 설치되어 있지 않습니다. 강단 PC 와 연결하려면 필요합니다.' + #13#10 +
-                '다운로드 페이지(tailscale.com/download)를 지금 여시겠습니까?',
-                mbConfirmation, MB_YESNO) = IDYES then
-        ShellExec('open', 'https://tailscale.com/download', '', '', SW_SHOW, ewNoWait, ResultCode);
-    MsgBox('OBS 설정:' + #13#10 +
-           '소스 추가 > 브라우저 > URL: http://localhost:8765/overlay' + #13#10 +
-           '너비 1920 / 높이 1080, "장면이 보이지 않을 때 소스 새로고침" 체크 해제', mbInformation, MB_OK);
+    WizardForm.StatusLabel.Caption := 'Tailscale 설치 중...';
+    if not Exec('msiexec.exe', '/i "' + ExpandConstant('{tmp}\tailscale-setup.msi') + '" /qn /norestart', '',
+                SW_HIDE, ewWaitUntilTerminated, ResultCode) or ((ResultCode <> 0) and (ResultCode <> 3010)) then
+      SuppressibleMsgBox('Tailscale 자동 설치에 실패했습니다 (코드 ' + IntToStr(ResultCode) + ').' + #13#10 +
+        'https://tailscale.com/download 에서 직접 설치해 주세요.', mbError, MB_OK, IDOK);
   end;
 end;

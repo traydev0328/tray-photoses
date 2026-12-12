@@ -1,0 +1,56 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>
+@page{size:A4;margin:10mm}
+body{font-family:'Noto Sans KR','NanumGothic',sans-serif;font-size:10.5pt;color:#1b2430;margin:0;line-height:1.45}
+h1{font-size:19pt;margin:0 0 2mm;color:#16407a}
+.sub{color:#667;margin-bottom:4mm}
+h2{font-size:12pt;margin:4mm 0 1.5mm;color:#16407a;border-bottom:1.5px solid #cdd8e8;padding-bottom:1mm}
+table{border-collapse:collapse;width:100%;font-size:9.8pt}
+td,th{border:1px solid #cfd6e0;padding:1.5mm 2.5mm;vertical-align:top;text-align:left}
+th{background:#eef3fa}
+code{background:#f0f2f5;padding:0 1mm;border-radius:2px;font-size:9.5pt}
+.warn{background:#fdecea;border-left:4px solid #e5534b;padding:2mm 3mm;margin:3mm 0}
+.row{display:flex;gap:4mm;margin-top:2mm}
+.row figure{margin:0;flex:1;font-size:8.5pt;color:#667;text-align:center}
+.row img{width:78%;border:1px solid #cfd6e0;border-radius:3px}
+ol{margin:1mm 0;padding-left:5mm}
+.foot{margin-top:3mm;font-size:8.5pt;color:#667}
+</style></head><body>
+<h1>TRAY CAPTION · OBS 설정 한 장 안내</h1>
+<div class="sub">한 번만 설정하면 됩니다. 서버(방송 PC)가 켜져 있어야 합니다.</div>
+
+<h2>① 브라우저 소스 추가</h2>
+<p>OBS 소스 패널 <b>+ → 브라우저</b> → 이름 <code>TRAY CAPTION</code> → 아래 값 입력</p>
+<table>
+<tr><th style="width:36%">항목</th><th style="width:30%">값</th><th>이유</th></tr>
+<tr><td>URL</td><td><code>http://localhost:8765/overlay</code></td><td>서버가 같은 PC일 때. 다른 PC면 그 PC 주소</td></tr>
+<tr><td>너비 / 높이</td><td><code>1920</code> / <code>1080</code></td><td>자막 크기가 이 해상도 기준</td></tr>
+<tr><td>사용자 지정 CSS</td><td>기본값 그대로</td><td>오버레이가 이미 투명 배경</td></tr>
+<tr><td>장면이 보이지 않을 때 소스 새로고침</td><td><b style="color:#e5534b">체크 해제</b></td><td>켜면 장면 전환 때 자막이 깜빡임</td></tr>
+<tr><td>오디오 컨트롤</td><td>해제</td><td>소리 없음</td></tr>
+</table>
+
+<h2>② 배치</h2>
+<p>브라우저 소스를 <b>카메라 소스보다 위 레이어</b>에 둡니다. 자막 바 밖은 완전히 투명해서 영상이 그대로 보입니다.</p>
+
+<h2>③ 점검 (예배 30분 전)</h2>
+<ol>
+<li>일반 브라우저로 <code>http://localhost:8765/overlay?bg=1</code> 열기 (어두운 배경 점검용, <b>OBS에는 넣지 않기</b>)</li>
+<li>강단 PC에서 F5로 슬라이드쇼를 켜고 한두 장 넘기기 → 자막이 따라오는지 확인</li>
+<li>OBS 미리보기에서 자막 바(하단)가 로고·시계와 겹치지 않는지 확인</li>
+<li>모니터 <code>http://localhost:8765/monitor</code> 상단 두 점이 모두 초록인지 확인</li>
+</ol>
+<div class="row">
+<figure><img src="../screenshots/02_overlay_slide1.png"><br>어두운 영상 위 자막</figure>
+<figure><img src="../screenshots/52_overlay_bg_light.png"><br>밝은 영상 위에서도 반투명 바로 가독성 유지</figure>
+</div>
+
+<h2>④ 방송 중 문제 대응</h2>
+<table>
+<tr><td style="width:42%">OBS에만 자막이 안 나옴 (모니터엔 나옴)</td><td>소스 우클릭 → 속성 → <b>현재 페이지 새로고침</b></td></tr>
+<tr><td>모니터에도 안 나옴</td><td>에이전트 점이 빨강이면 강단 PC 트레이 확인 → 우클릭 → 서버 재연결</td></tr>
+<tr><td>자막을 잠깐 지우고 싶음</td><td>모니터의 <b>자막 강제 숨기기</b></td></tr>
+</table>
+<div class="warn"><b>주의:</b> 슬라이드쇼를 종료해도 마지막 자막은 방송에 남습니다. 찬양이 끝나면 빈 슬라이드로 넘기거나 "자막 강제 숨기기"를 누르세요.</div>
+
+<div class="foot">자막 모양(크기·위치·투명도)은 <code>overlay.html</code> CSS에서 수정하며, exe 설치본은 다시 빌드해야 반영됩니다. 이 안내는 Chromium 화면 검증과 코드 기준이며, 실제 OBS에서의 동작은 첫 리허설에서 확인해 주세요.</div>
+</body></html>

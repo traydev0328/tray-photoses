@@ -35,3 +35,16 @@ def load_config(path: Path | None = None) -> dict:
         with open(path, "r", encoding="utf-8") as f:
             cfg.update(json.load(f))
     return cfg
+
+
+CONFIG_KEYS = tuple(DEFAULTS)
+
+
+def config_path() -> Path:
+    return app_dir() / "config.json"
+
+
+def save_config(cfg: dict, path: Path | None = None) -> None:
+    """알려진 키만 원자적으로 저장 (저장 도중 전원이 꺼져도 config.json 이 깨지지 않게)."""
+    from styles import atomic_write_json
+    atomic_write_json(path or config_path(), {k: cfg[k] for k in CONFIG_KEYS if k in cfg})

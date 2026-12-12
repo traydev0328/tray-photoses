@@ -4,84 +4,47 @@
 <meta charset="utf-8">
 <title>TRAY CAPTION Overlay</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/caption.css">
 <style>
-  /* OBS 브라우저 소스: 1920x1080, 배경 투명. 모든 크기는 vw/vh 기준. */
+  /* OBS 브라우저 소스: 1920x1080, 배경 투명 */
   html, body { margin:0; width:100%; height:100%; overflow:hidden; background:transparent; }
-  body { font-family:"Pretendard","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo","NanumGothic",sans-serif; }
-  /* ?bg=1 : 브라우저에서 미리볼 때만 어두운 배경 */
   body.preview { background: linear-gradient(135deg,#2b3a4a,#1b222c 60%,#3a2f2a); }
-  #bar {
-    position:absolute; left:0; right:0; bottom:4.6vh;
-    display:flex; justify-content:center; align-items:center;
-    min-height:12vh; padding:1.6vh 6vw; box-sizing:border-box;
-    background:rgba(0,0,0,0.6);
-    opacity:0; transition:opacity .35s ease;
-  }
-  #bar.on { opacity:1; }
-  #text {
-    color:#fff; font-weight:800; text-align:center; line-height:1.35;
-    font-size:3.4vw; letter-spacing:-0.01em; white-space:pre-line;
-    text-shadow:0 .15vw .5vw rgba(0,0,0,.55);
-    opacity:1; transition:opacity .3s ease;
-    word-break:keep-all; overflow-wrap:anywhere;
-  }
-  #text.fade { opacity:0; }
-  #text.small { font-size:2.7vw; }
-  #text.tiny  { font-size:2.2vw; }
+  #root { position:absolute; inset:0; }
 </style>
 </head>
 <body>
-<div id="bar"><div id="text"></div></div>
+<div id="root"></div>
+<script src="/static/caption.js"></script>
 <script>
 (() => {
   const params = new URLSearchParams(location.search);
   if (params.get("bg")) document.body.classList.add("preview");
-  const bar = document.getElementById("bar");
-  const textEl = document.getElementById("text");
-  let shown = null, hidden = false, timer = null;
+  const demo = params.get("demo") === "1";            // 설정 화면 미리보기: 서버 상태 대신 샘플/수신 값 사용
+  const cap = new Caption(document.getElementById("root"));
 
-  function fit(t) {                       // 줄 수에 따라 글자 크기 자동 축소
-    const lines = t.split("\n").length;
-    textEl.classList.toggle("small", lines >= 3);
-    textEl.classList.toggle("tiny", lines >= 5);
-  }
-  function render() {
-    bar.classList.toggle("on", !hidden && !!shown);
-  }
-  function setText(t) {
-    if (t === shown) return;
-    clearTimeout(timer);
-    const hadText = !!shown;
-    if (hadText && t) {                   // 줄 전환: 페이드 아웃 -> 교체 -> 페이드 인
-      textEl.classList.add("fade");
-      timer = setTimeout(() => {
-        shown = t; textEl.textContent = t; fit(t);
-        textEl.classList.remove("fade"); render();
-      }, 300);
-    } else {
-      shown = t; textEl.textContent = t; fit(t); render();
-    }
-    if (!t) { shown = ""; render(); }
-  }
-  function onState(s) {
-    // 연결 여부(s.connected)와 무관하게 마지막 텍스트를 유지한다 (freeze).
-    hidden = !!s.hidden;
-    setText(s.current || "");
-    render();
+  if (demo) {                                          // 부모(설정 화면)가 스타일/텍스트를 postMessage 로 보낸다
+    addEventListener("message", (e) => {
+      const m = e.data || {};
+      if (m.type === "style") cap.setStyle(m.style);
+      else if (m.type === "text") cap.update(m.text, m.next, m.hidden);
+    });
+    parent.postMessage({ type: "overlay_ready" }, "*");
+    return;
   }
 
-  let ws, retry = 0;
+  let wsRetry = 0;
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/client`);
-    ws.onopen = () => { retry = 0; };
+    const ws = new WebSocket(`${proto}://${location.host}/client?lite=1`);   // lite: 자막 변경 때만 수신 (트래픽 최소)
+    ws.onopen = () => { wsRetry = 0; };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      if (m.type === "state") onState(m);
+      if (m.type === "style") cap.setStyle(m.style);
+      else if (m.type === "state") cap.update(m.current, m.next, m.hidden);   // 연결 여부와 무관하게 마지막 텍스트 유지 (freeze)
       else if (m.type === "reload_ws") { try { ws.close(); } catch (_) {} }
     };
-    // 끊겨도 화면은 그대로 둔다. 조용히 재연결만 시도.
-    ws.onclose = () => { setTimeout(connect, Math.min(1000 * (++retry), 3000)); };
+    ws.onclose = () => setTimeout(connect, Math.min(1000 * (++wsRetry), 3000));   // 끊겨도 화면은 그대로
     ws.onerror = () => { try { ws.close(); } catch (_) {} };
   }
   connect();

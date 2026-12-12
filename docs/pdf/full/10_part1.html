@@ -1,0 +1,82 @@
+<section class="part"><div class="pn">PART I</div><h1>개요</h1><p>왜 만들었고, 무엇을 만들었는가</p></section>
+
+<section>
+<h2 class="ch">1. 프로젝트 개요</h2>
+<h3>1-1. 배경</h3>
+<p>교회 예배를 유튜브 등으로 라이브 방송할 때, 카메라 영상만으로는 찬양 가사가 시청자에게 전달되지 않습니다. 현장 성도는 강단 옆 대형 스크린의 PPT를 보고 따라 부르지만, 방송 화면에는 그 스크린이 나오지 않거나 나와도 글자가 작아 읽기 어렵습니다.</p>
+<p>이 프로젝트가 시작되기 전의 방식은 <b>강단 PC의 PPT 화면을 RustDesk로 원격 조회하고, 그 화면을 방송에 캡처해 넣는 것</b>이었습니다. 이 방식은 다음과 같은 한계가 있었습니다.</p>
+<table>
+<tr><th>기존 방식의 한계</th><th>설명</th></tr>
+<tr><td>화면 통째로 노출</td><td>PPT 슬라이드 전체(배경, 로고, 미리보기 글씨)가 그대로 방송에 보임. 영상 위에 가사만 깔끔하게 얹을 수 없음</td></tr>
+<tr><td>원격 화면 품질</td><td>RustDesk의 압축·지연으로 화질이 떨어지고 끊길 수 있음</td></tr>
+<tr><td>수동 조작 부담</td><td>화면 위치, 크기, 전환을 운영자가 신경 써야 함</td></tr>
+</table>
+<h3>1-2. 목표</h3>
+<p>운영자가 아무것도 조작하지 않아도, <b>강단에서 PPT를 넘기면 방송 화면 하단의 자막이 같이 넘어가는 완전 자동 시스템</b>을 만듭니다. 글자는 화면을 인식(OCR)하지 않고 PowerPoint가 가진 텍스트를 직접 받아 와서 <b>100% 정확</b>해야 하며, 네트워크가 흔들려도 <b>방송 화면이 깨지지 않아야</b> 합니다.</p>
+<h3>1-3. 핵심 요구사항</h3>
+<table>
+<tr><th>항목</th><th>요구</th><th>어떻게 충족했나</th><th>상태</th></tr>
+<tr><td>자동화 수준</td><td>운영자 개입 없이 PPT 전환을 따라감</td><td>COM 이벤트 + 0.2초 폴링으로 슬라이드 추적 (3장, 7장)</td><td>검증됨</td></tr>
+<tr><td>정확도</td><td>OCR 없이 100% 정확한 텍스트</td><td>PowerPoint COM API로 텍스트를 직접 읽음 (3장)</td><td>자동 테스트 검증 + 사용자 PC 동작 확인</td></tr>
+<tr><td>지연시간</td><td>실시간 수준 (수백 ms 이내)</td><td>이벤트 기반 전송, 사전 캐시</td><td>루프백 1~2ms 측정, 네트워크 구간은 미측정</td></tr>
+<tr><td>안정성</td><td>네트워크 단절 시에도 방송 화면 유지(freeze)</td><td>서버가 마지막 값 유지, 오버레이는 끊겨도 지우지 않음 (3-5절)</td><td>자동 테스트 + 화면 검증</td></tr>
+<tr><td>적용 범위</td><td>방송 화면에만 자막. 강단 스크린은 변경 없음</td><td>별도 PC에서 읽기만 함. PPT를 수정하지 않음</td><td>설계상 보장</td></tr>
+<tr><td>네트워크</td><td>두 PC가 같은 LAN이 아닐 수 있음</td><td>Tailscale VPN + WebSocket (11장)</td><td>설계·구현됨, 2대 실전은 미검증</td></tr>
+</table>
+<h3>1-4. 하지 않는 것 (비목표)</h3>
+<ul>
+<li>PPT 내용을 <b>수정하지 않습니다</b>. 읽기만 합니다.</li>
+<li>음성 인식으로 가사를 받아 적지 않습니다. 오직 PPT에 들어 있는 글자만 사용합니다.</li>
+<li>강단 대형 스크린의 화면을 바꾸지 않습니다.</li>
+<li>번역, 다국어 자막은 현재 지원하지 않습니다.</li>
+<li>Mac, Linux의 PowerPoint는 지원하지 않습니다 (COM은 Windows 전용).</li>
+</ul>
+<h3>1-5. 프로젝트 규모</h3>
+<table class="kv">
+<tr><th>소스 코드</th><td>에이전트 Python 약 720줄, 서버 Python 약 490줄, 화면(HTML/CSS/JS) 약 245줄</td></tr>
+<tr><th>테스트</th><td>자동 테스트 26개 + E2E 스크린샷 스크립트 2개 (테스트 코드 약 540줄)</td></tr>
+<tr><th>배포 구성</th><td>PyInstaller 빌드 스크립트, Inno Setup 설치 스크립트 2개, GitHub Actions 워크플로</td></tr>
+<tr><th>언어/라이브러리</th><td>Python 3.11+ · pywin32 · websockets · aiohttp · pystray · Pillow · (테스트) pytest, python-pptx, Playwright</td></tr>
+</table>
+</section>
+
+<section>
+<h2 class="ch">2. 한눈에 보기</h2>
+<h3>2-1. 데이터가 흐르는 길</h3>
+<p>데이터는 네 단계를 거칩니다. <b>(1) 강단 PC의 에이전트</b>가 PowerPoint에서 글자를 읽고, <b>(2) Tailscale VPN</b>을 통해 <b>(3) 방송 PC의 서버</b>로 보내면, 서버가 이를 <b>(4) OBS 브라우저 소스(overlay)</b>와 운영자용 모니터에 뿌려 줍니다.</p>
+<div class="fig">
+<svg viewBox="0 0 900 230" xmlns="http://www.w3.org/2000/svg">
+ <defs><marker id="a1" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#456"/></marker></defs>
+ <rect x="10" y="20" width="270" height="190" rx="12" fill="#eef3fa" stroke="#9db4d3"/>
+ <text x="145" y="44" text-anchor="middle" font-weight="700" fill="#234">강단 PC</text>
+ <rect x="40" y="62" width="210" height="48" rx="8" fill="#fff" stroke="#789"/><text x="145" y="92" text-anchor="middle">PowerPoint (슬라이드쇼)</text>
+ <rect x="40" y="132" width="210" height="56" rx="8" fill="#dff0e0" stroke="#5a8"/><text x="145" y="157" text-anchor="middle" font-weight="700">tray-caption-agent</text><text x="145" y="176" text-anchor="middle" font-size="12" fill="#355">감지 · 추출 · 전송</text>
+ <line x1="145" y1="110" x2="145" y2="130" stroke="#456" stroke-width="2" marker-end="url(#a1)"/><text x="158" y="124" font-size="11" fill="#567">COM</text>
+ <rect x="330" y="86" width="150" height="58" rx="29" fill="#fff6dd" stroke="#d3a63b"/><text x="405" y="112" text-anchor="middle" font-weight="700">Tailscale VPN</text><text x="405" y="130" text-anchor="middle" font-size="12">WebSocket(JSON)</text>
+ <line x1="250" y1="160" x2="300" y2="160" stroke="#456" stroke-width="2"/><line x1="300" y1="160" x2="300" y2="115" stroke="#456" stroke-width="2"/><line x1="300" y1="115" x2="328" y2="115" stroke="#456" stroke-width="2" marker-end="url(#a1)"/>
+ <rect x="530" y="20" width="360" height="190" rx="12" fill="#f3eefa" stroke="#b7a1d6"/>
+ <text x="710" y="44" text-anchor="middle" font-weight="700" fill="#324">방송 PC</text>
+ <rect x="555" y="62" width="310" height="50" rx="8" fill="#e6dcf6" stroke="#85a"/><text x="710" y="85" text-anchor="middle" font-weight="700">tray-caption-server</text><text x="710" y="102" text-anchor="middle" font-size="12">상태 저장 · 중계 · freeze · 수동조작 API</text>
+ <rect x="555" y="140" width="145" height="52" rx="8" fill="#fff" stroke="#789"/><text x="627" y="162" text-anchor="middle" font-weight="700">/overlay</text><text x="627" y="180" text-anchor="middle" font-size="12">OBS 브라우저 소스</text>
+ <rect x="720" y="140" width="145" height="52" rx="8" fill="#fff" stroke="#789"/><text x="792" y="162" text-anchor="middle" font-weight="700">/monitor</text><text x="792" y="180" text-anchor="middle" font-size="12">운영자 진단 화면</text>
+ <line x1="480" y1="115" x2="553" y2="87" stroke="#456" stroke-width="2" marker-end="url(#a1)"/>
+ <line x1="627" y1="112" x2="627" y2="138" stroke="#456" stroke-width="2" marker-end="url(#a1)"/><line x1="792" y1="112" x2="792" y2="138" stroke="#456" stroke-width="2" marker-end="url(#a1)"/>
+</svg>
+{{cap 전체 데이터 흐름: PowerPoint → 에이전트 → (VPN) → 서버 → 오버레이/모니터}}</div>
+
+<h3>2-2. 네 가지 구성요소</h3>
+<table>
+<tr><th>구성요소</th><th>실행 위치</th><th>형태</th><th>역할</th></tr>
+<tr><td><b>tray-caption-agent</b></td><td>강단 PC</td><td>Python 프로그램 → <code>TrayCaptionAgent.exe</code> (트레이 아이콘)</td><td>PowerPoint 감시, 가사 추출, 서버 전송</td></tr>
+<tr><td><b>tray-caption-server</b></td><td>방송 PC</td><td>Python 프로그램 → <code>TrayCaptionServer.exe</code> (트레이 아이콘)</td><td>WebSocket 서버, 상태 관리, 수동 조작 API, 페이지 제공</td></tr>
+<tr><td><b>overlay.html</b></td><td>방송 PC (OBS 브라우저 소스)</td><td>웹페이지 (순수 HTML/CSS/JS)</td><td>실제로 방송에 나가는 투명 배경의 자막 화면</td></tr>
+<tr><td><b>monitor.html</b></td><td>방송 PC (일반 브라우저 탭)</td><td>웹페이지</td><td>운영자용 진단/수동 조작 화면. 방송에는 나가지 않음</td></tr>
+</table>
+
+<h3>2-3. 결과 화면 미리보기</h3>
+<p>아래는 실제 서버와 에이전트를 띄워 찍은 화면입니다. 방송 영상 부분은 카메라를 흉내 낸 그림이고, 자막은 오버레이 페이지가 투명 배경 위에 그린 실제 결과입니다.</p>
+{{fig 02_overlay_slide1.png|슬라이드 1이 재생될 때의 방송 합성 화면}}
+{{fig2 03_monitor_slide1.png|운영자용 모니터 화면|06_monitor_slide3.png|슬라이드 3이 재생될 때의 모니터}}
+<h3>2-4. 동작을 한 문장으로</h3>
+<div class="callout">PPT를 넘기면 → 에이전트가 새 슬라이드의 <b>큰 글씨</b>만 모아서 → 서버로 보내고 → 서버가 오버레이에 알려 → <b>0.3초 페이드</b>로 자막이 바뀝니다. 중간에 끊겨도 마지막 자막은 그대로 남고, 연결이 돌아오면 자동으로 최신 상태가 됩니다.</div>
+</section>

@@ -12,6 +12,13 @@ def app_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
+def resource_dir() -> Path:
+    """ui/ 폴더 위치 (PyInstaller onefile 은 _MEIPASS)."""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", app_dir()))
+    return Path(__file__).resolve().parent
+
+
 DEFAULTS = {
     "server_url": "ws://127.0.0.1:8765/agent",   # 방송 PC 의 Tailscale IP 로 변경: ws://100.x.x.x:8765/agent
     "auth_token": "",
@@ -31,6 +38,76 @@ def load_config(path: Path | None = None) -> dict:
         with open(path, "r", encoding="utf-8") as f:
             cfg.update(json.load(f))
     return cfg
+
+
+CONFIG_KEYS = tuple(DEFAULTS)
+
+
+def save_config(cfg: dict, path: Path | None = None) -> None:
+    """알려진 키만 원자적으로 저장."""
+    import os
+    import tempfile
+    path = path or (app_dir() / "config.json")
+    data = {k: cfg[k] for k in CONFIG_KEYS if k in cfg}
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="config.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
+    from urllib.parse import urlparse
+    new, errs = dict(current), []
+
+    def num(key, lo, hi, label):
+        if key in raw:
+            v = raw[key]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                errs.append(f"{label}은(는) {lo}~{hi} 사이여야 합니다")
+            else:
+                new[key] = float(v)
+
+    if "server_url" in raw:
+        u = raw["server_url"]
+        try:
+            pr = urlparse(u)
+            ok = pr.scheme in ("ws", "wss") and bool(pr.hostname) and (pr.port is None or 1 <= pr.port <= 65535)
+        except ValueError:
+            ok = False
+        if ok and isinstance(u, str) and len(u) <= 300:
+            new["server_url"] = u
+        else:
+            errs.append("서버 주소가 올바르지 않습니다 (예: ws://100.64.0.5:8765/agent)")
+    if "auth_token" in raw:
+        t = raw["auth_token"]
+        if isinstance(t, str) and len(t) <= 64 and not any(c.isspace() or c in '&?#"\'<>' for c in t):
+            new["auth_token"] = t
+        else:
+            errs.append("토큰은 공백/특수문자 없이 64자 이하여야 합니다")
+    num("font_size_ratio", 0.3, 1.0, "가사 폰트 비율")
+    num("poll_interval_sec", 0.05, 2.0, "폴링 주기")
+    num("ppt_retry_sec", 1.0, 60.0, "PowerPoint 재시도 간격")
+    num("heartbeat_sec", 0.5, 10.0, "하트비트 간격")
+    if "log_level" in raw:
+        if raw["log_level"] in ("DEBUG", "INFO", "WARNING", "ERROR"):
+            new["log_level"] = raw["log_level"]
+        else:
+            errs.append("log_level 이 올바르지 않습니다")
+    if "manual_overrides" in raw:
+        mo = raw["manual_overrides"]
+        if isinstance(mo, dict) and len(mo) <= 500 and all(
+                isinstance(k, str) and isinstance(v, str) and len(k) <= 200 and len(v) <= 2000 for k, v in mo.items()):
+            new["manual_overrides"] = mo
+        else:
+            errs.append("수동 교체 목록 형식이 올바르지 않습니다")
+    return new, errs
 
 
 def setup_logging(level: str = "INFO") -> None:

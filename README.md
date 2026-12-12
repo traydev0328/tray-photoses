@@ -47,6 +47,12 @@ python main.py
 ## 빌드 / 설치 파일 (Windows)
 `installer\build_all.bat` (Python 3.11+, Inno Setup 6 필요) → `installer\Output\TrayCaptionAgent_Setup.exe`, `TrayCaptionServer_Setup.exe`
 
+### 릴리스 (태그 푸시 → 자동 배포)
+```bash
+git tag v1.0.0 && git push origin v1.0.0     # Windows 에서 빌드 후 Releases 에 exe 4개 자동 첨부
+```
+또는 GitHub Actions 탭 > `release` > Run workflow 에서 태그 이름을 입력합니다.
+
 ## 동작 규칙 요약
 - 텍스트 상자 중 **최대 폰트 크기의 80% 이상**만 가사로 채택 (미리보기/로고/페이지번호 제외), 숨김 슬라이드는 prev/next 에서 건너뜀
 - 슬라이드 변경: COM 이벤트 + 0.2초 폴링 백업 / PowerPoint 없음·슬라이드쇼 아님 → 5초 재시도·추출 보류

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>TRAY CAPTION Agent 설정</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#0c0e12;--side:#11141a;--card:#161a21;--card2:#1c212a;--line:#262c36;--fg:#e9ecf1;--dim:#8d97a6;
+  --ok:#34d27b;--bad:#ff5a5f;--warn:#f5a623;--accent:#6ea8ff;--accent-fg:#08101e;--shadow:0 8px 30px rgba(0,0,0,.35);--r:14px}
+[data-theme=light]{--bg:#f4f6fa;--side:#fff;--card:#fff;--card2:#f1f4f9;--line:#e1e6ee;--fg:#161b24;--dim:#667084;--accent-fg:#fff;--shadow:0 8px 28px rgba(30,50,90,.10)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 Pretendard,"Noto Sans KR","Malgun Gothic",NanumGothic,sans-serif;display:flex;min-height:100vh}
+aside{width:224px;flex:0 0 224px;background:var(--side);border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
+.logo{font-weight:800;letter-spacing:.12em;font-size:14px;padding:4px 10px 4px}.logo b{color:var(--accent)}.logo2{color:var(--dim);font-size:11.5px;padding:0 10px 16px;letter-spacing:.08em}
+.nav{padding:10px 12px;border-radius:10px;color:var(--dim);cursor:pointer;font-weight:600;border:0;background:none;font:600 14px inherit;font-family:inherit;text-align:left;width:100%;transition:.15s}
+.nav:hover{background:var(--card2);color:var(--fg)}.nav.on{background:var(--accent);color:var(--accent-fg)}
+.grow{flex:1}.sw{display:flex;gap:7px;padding:10px}.sw i{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent}.sw i.on{border-color:var(--fg)}
+main{flex:1;min-width:0;padding:26px 32px 60px;max-width:1100px}
+h1{margin:0 0 4px;font-size:22px}.sub{color:var(--dim);margin-bottom:20px}
+.tab{display:none}.tab.on{display:block;animation:in .25s ease}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--shadow);margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:12px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase;font-weight:700;display:flex;align-items:center;gap:8px}
+.grid{display:grid;gap:16px}.g2{grid-template-columns:1fr 1fr}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;font-weight:600;color:var(--dim)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 9px currentColor;color:var(--bad)}.dot.ok{background:var(--ok);color:var(--ok)}.dot.warn{background:var(--warn);color:var(--warn)}
+button.b{cursor:pointer;border:1px solid var(--line);background:var(--card2);color:var(--fg);padding:9px 15px;border-radius:10px;font:600 13.5px inherit;font-family:inherit;transition:.15s}
+button.b:hover{border-color:var(--accent)}button.b:disabled{opacity:.45;cursor:not-allowed}a.b{color:var(--fg)}button.b.p{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+button.b.s{padding:5px 10px;font-size:12px}button.b.d{color:var(--bad)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input[type=text],input[type=number],input[type=password],select,textarea{background:var(--card2);border:1px solid var(--line);color:var(--fg);border-radius:9px;padding:8px 11px;font:inherit;min-width:0}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.form{display:grid;grid-template-columns:190px 1fr;gap:14px 16px;align-items:start}.form>label{font-weight:600;padding-top:8px}
+.hint{color:var(--dim);font-size:12.5px;margin-top:6px}
+.big{font-size:26px;font-weight:800;line-height:1.35;white-space:pre-line;min-height:70px}.big.empty{color:var(--dim);font-weight:600}
+.badge{font-size:11px;padding:2px 8px;border-radius:6px;font-weight:700;background:rgba(52,210,123,.15);color:var(--ok)}
+.tgl{position:relative;width:42px;height:24px;background:var(--line);border-radius:12px;cursor:pointer;transition:.2s;border:0;padding:0}
+.tgl::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}.tgl.on{background:var(--accent)}.tgl.on::after{left:21px}
+.peers{display:grid;gap:8px}.peer{display:flex;gap:10px;align-items:center;padding:9px 12px;background:var(--card2);border-radius:10px;border:1px solid var(--line);cursor:pointer;transition:.15s}
+.peer:hover{border-color:var(--accent)}.peer.sel{border-color:var(--accent);box-shadow:0 0 0 3px rgba(110,168,255,.22)}
+.result{margin-top:10px;padding:9px 13px;border-radius:10px;font-weight:600;display:none}.result.ok{display:block;background:rgba(52,210,123,.13);color:var(--ok)}.result.bad{display:block;background:rgba(255,90,95,.12);color:var(--bad)}
+.url{font-family:Consolas,monospace;background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:8px 12px;word-break:break-all}
+.ov{display:grid;grid-template-columns:150px 1fr auto;gap:8px;margin-bottom:8px}.ov input,.ov textarea{width:100%}.ov textarea{min-height:40px;resize:vertical}
+.sticky{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+.dirty{color:var(--warn);font-weight:700;font-size:12.5px}
+#toast{position:fixed;right:24px;bottom:24px;background:var(--card);border:1px solid var(--line);padding:11px 18px;border-radius:12px;box-shadow:var(--shadow);opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none;z-index:99;font-weight:600}#toast.on{opacity:1;transform:none}
+@media(max-width:820px){body{display:block}aside{position:static;width:auto;height:auto;flex-direction:row;overflow-x:auto;flex:none}.logo2,.grow,.sw{display:none}.g2{grid-template-columns:1fr}.form{grid-template-columns:1fr}main{padding:18px 14px}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo">TRAY <b>CAPTION</b></div><div class="logo2">AGENT · 강단 PC</div>
+  <button class="nav on" data-tab="st">상태</button>
+  <button class="nav" data-tab="conn">서버 연결</button>
+  <button class="nav" data-tab="rec">가사 인식</button>
+  <button class="nav" data-tab="sys">시작 · 정보</button>
+  <div class="grow"></div>
+  <div class="row" style="padding:0 10px"><span style="color:var(--dim);font-size:12px">테마</span><button class="b s" id="themeBtn">🌙 다크</button></div>
+  <div class="sw" id="swatches"></div>
+</aside>
+<main>
+<section class="tab on" id="tab-st">
+  <h1>상태</h1><div class="sub">PowerPoint 와 방송 PC 연결 상태</div>
+  <div class="row" style="margin-bottom:16px">
+    <span class="pill"><span class="dot" id="dPpt"></span><span id="tPpt">PowerPoint</span></span>
+    <span class="pill"><span class="dot" id="dSrv"></span><span id="tSrv">서버</span></span>
+    <span class="pill"><span class="dot" id="dTs"></span><span id="tTs">Tailscale</span></span>
+  </div>
+  <div class="grid g2">
+    <div class="card"><h2>마지막으로 보낸 자막</h2><div class="big empty" id="last">(아직 없음)</div>
+      <div class="row" style="margin-top:10px"><span class="pill" id="lastIdx">슬라이드 -</span><span class="pill" id="sent">전송 0회</span></div></div>
+    <div class="card"><h2>현재 상태</h2><div id="stText" style="font-size:16px;font-weight:700"></div><div class="hint" id="stUrl"></div>
+      <div class="row" style="margin-top:14px"><button class="b" id="reconBtn">서버 재연결</button></div>
+      <div class="hint">슬라이드쇼(F5)를 시작해야 가사가 전송됩니다. 슬라이드쇼를 끝내도 방송의 마지막 자막은 지워지지 않으니 빈 슬라이드로 넘기거나 방송 PC 모니터에서 숨기세요.</div></div>
+  </div>
+</section>
+
+<section class="tab" id="tab-conn">
+  <h1>서버 연결</h1><div class="sub">방송 PC 주소만 바꾸면 바로 다시 연결됩니다 (재시작 불필요)</div>
+  <div class="card"><h2>방송 PC 선택 <span style="flex:1"></span><button class="b s" id="tsRefresh">새로고침</button></h2>
+    <div id="peers" class="peers"></div>
+    <div class="hint" id="peerHint"></div>
+    <div class="row" style="margin-top:12px"><button class="b p" id="tsInstall" style="display:none">Tailscale 자동 설치</button>
+      <a class="b" id="tsDl" href="https://tailscale.com/download" target="_blank" rel="noopener" style="display:none;text-decoration:none">다운로드 페이지</a>
+      <button class="b" id="localBtn">이 PC 에서 같이 실행 (127.0.0.1)</button></div>
+    <div class="hint" id="tsMsg"></div></div>
+  <div class="card"><h2>주소 직접 입력</h2>
+    <div class="form">
+      <label>방송 PC 주소</label><div><input type="text" id="host" placeholder="100.101.102.103 또는 PC 이름" style="width:100%"><div class="hint">방송 PC 의 서버 설정 → 연결 화면에서 "강단 PC 에 입력할 주소"를 확인하세요.</div></div>
+      <label>포트</label><div><input type="number" id="port" min="1" max="65535" style="width:120px"></div>
+      <label>인증 토큰</label><div class="row"><input type="password" id="token" placeholder="서버에 토큰을 설정한 경우만" style="flex:1"><button class="b s" id="tokShow">보기</button></div>
+      <label>완성된 주소</label><div><div class="url" id="finalUrl"></div></div>
+    </div>
+    <div class="row" style="margin-top:16px"><button class="b" id="testBtn">연결 테스트</button><button class="b p" id="saveConn">저장하고 적용</button><span class="dirty" id="dirtyConn" style="display:none">● 저장 안 됨</span></div>
+    <div class="result" id="testRes"></div></div>
+</section>
+
+<section class="tab" id="tab-rec">
+  <h1>가사 인식</h1><div class="sub">슬라이드에서 어떤 글자를 가사로 볼지 정합니다 <span class="badge">즉시 적용</span></div>
+  <div class="card"><div class="form">
+    <label>가사 폰트 비율</label><div><div class="row"><input type="range" id="ratio" min="0.3" max="1" step="0.01" style="flex:1"><b id="ratioV"></b></div>
+      <div class="hint">슬라이드에서 가장 큰 글자의 이 비율 이상인 상자만 가사로 봅니다. 작은 부제·곡명이 섞여 나오면 올리고, 가사 일부가 빠지면 내리세요. 기본 80%.</div></div>
+    <label>슬라이드 확인 주기</label><div><div class="row"><input type="number" id="poll" min="0.05" max="2" step="0.05" style="width:110px"> 초</div><div class="hint">이벤트로 즉시 감지하고, 놓칠 때를 대비한 보조 확인 주기입니다. 기본 0.2초.</div></div>
+    <label>PowerPoint 재탐색 간격</label><div><div class="row"><input type="number" id="retry" min="1" max="60" step="1" style="width:110px"> 초</div></div>
+    <label>하트비트 간격</label><div><div class="row"><input type="number" id="hb" min="0.5" max="10" step="0.5" style="width:110px"> 초</div></div>
+    <label>로그 수준</label><div><select id="log"><option>DEBUG</option><option>INFO</option><option>WARNING</option><option>ERROR</option></select> <span class="hint">로그 수준은 재시작 후 적용</span></div>
+  </div></div>
+  <div class="card"><h2>슬라이드 수동 교체 <span style="flex:1"></span><button class="b s" id="addOv">＋ 추가</button></h2>
+    <div class="hint" style="margin:0 0 10px">자동 인식이 안 맞는 슬라이드에 직접 가사를 지정합니다. 번호만 쓰면 모든 파일에, <code>파일명.pptx#3</code> 형식이면 그 파일에만 적용됩니다.</div>
+    <div id="ovList"></div></div>
+  <div class="row"><button class="b p" id="saveRec">저장하고 적용</button><span class="dirty" id="dirtyRec" style="display:none">● 저장 안 됨</span></div>
+</section>
+
+<section class="tab" id="tab-sys">
+  <h1>시작 · 정보</h1><div class="sub">&nbsp;</div>
+  <div class="card"><div class="form">
+    <label>Windows 시작 시 자동 실행</label><div><button class="tgl" id="auto"></button><div class="hint" id="autoHint"></div></div>
+    <label>버전</label><div id="ver"></div><label>설치 폴더</label><div><code id="dir"></code></div>
+  </div></div>
+</section>
+</main>
+<div id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = async (url, method = "GET", body) => {
+  const r = await fetch(url, {method, headers: body ? {"Content-Type": "application/json", "X-Tray": "1"} : {}, body: body ? JSON.stringify(body) : undefined});
+  let d = null; try { d = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error((d && d.errors && d.errors.join(", ")) || r.status);
+  return d;
+};
+let tt; const toast = (m) => { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("on"), 2300); };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ACC = ["#6ea8ff", "#8b7bff", "#34d27b", "#ff7a59", "#f5a623", "#ff5fa2"];
+function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.tcaTheme = t; $("themeBtn").textContent = t === "dark" ? "🌙 다크" : "☀️ 화이트"; }
+function setAccent(c) { document.documentElement.style.setProperty("--accent", c); localStorage.tcaAccent = c; document.querySelectorAll("#swatches i").forEach((i) => i.classList.toggle("on", i.dataset.c === c)); }
+$("themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+ACC.forEach((c) => { const i = document.createElement("i"); i.style.background = c; i.dataset.c = c; i.onclick = () => setAccent(c); $("swatches").appendChild(i); });
+setTheme(localStorage.tcaTheme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")); setAccent(localStorage.tcaAccent || ACC[0]);
+document.querySelectorAll(".nav").forEach((b) => b.onclick = () => { document.querySelectorAll(".nav").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + b.dataset.tab)); location.hash = b.dataset.tab; if (b.dataset.tab === "conn") loadTs(); });
+
+let CFG = null, connDirty = false, recDirty = false;
+function parseUrl(u) { try { const x = new URL(u.replace(/^ws/, "http")); return {host: x.hostname, port: x.port || (u.startsWith("wss") ? "443" : "80")}; } catch (_) { return {host: "", port: "8765"}; } }
+const buildUrl = () => `ws://${$("host").value.trim()}:${$("port").value || 8765}/agent`;
+function updFinal() { $("finalUrl").textContent = buildUrl(); document.querySelectorAll(".peer").forEach((p) => p.classList.toggle("sel", p.dataset.ip === $("host").value.trim())); }
+function markConn() { connDirty = true; $("dirtyConn").style.display = ""; updFinal(); }
+["host", "port", "token"].forEach((id) => $(id).oninput = markConn);
+$("tokShow").onclick = () => { const t = $("token"); t.type = t.type === "password" ? "text" : "password"; };
+$("localBtn").onclick = () => { $("host").value = "127.0.0.1"; $("port").value = 8765; markConn(); };
+
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    $("dPpt").className = "dot" + (s.ppt_status === "no_slideshow" || s.ppt_status === "running" || s.level === "ok" ? " ok" : s.ppt_status === "error" ? "" : " warn");
+    $("tPpt").textContent = s.ppt_status === "no_powerpoint" ? "PowerPoint 찾는 중" : s.ppt_status === "error" ? "PowerPoint 오류" : s.ppt_status === "no_slideshow" ? "PowerPoint 연결됨 · 슬라이드쇼 대기" : "슬라이드쇼 진행 중";
+    $("dSrv").className = "dot" + (s.connected ? " ok" : ""); $("tSrv").textContent = s.connected ? "방송 서버 연결됨" : "방송 서버 미연결";
+    $("stText").textContent = s.text; $("stUrl").textContent = "서버 주소: " + s.server_url;
+    $("last").textContent = s.last_text || "(아직 없음)"; $("last").classList.toggle("empty", !s.last_text);
+    $("lastIdx").textContent = "슬라이드 " + (s.last_slide ?? "-"); $("sent").textContent = `전송 ${s.sent_count}회`;
+    $("ver").textContent = s.version; $("dir").textContent = s.app_dir;
+    $("auto").classList.toggle("on", s.autostart); $("auto").disabled = !s.autostart_supported;
+    $("autoHint").textContent = s.autostart_supported ? "" : "설치된 exe 에서만 사용할 수 있습니다 (지금은 개발 모드)";
+  } catch (_) { $("tSrv").textContent = "에이전트 응답 없음"; $("dSrv").className = "dot"; }
+}
+$("reconBtn").onclick = async () => { await api("/api/reconnect", "POST", {}); toast("재연결을 요청했습니다"); };
+$("auto").onclick = async (e) => { try { const r = await api("/api/autostart", "POST", {enabled: !e.target.classList.contains("on")}); e.target.classList.toggle("on", r.autostart); toast(r.autostart ? "시작 시 자동 실행" : "자동 실행 해제"); } catch (er) { toast(er.message); } };
+
+async function loadTs() {
+  try { renderTs(await api("/api/tailscale")); } catch (e) { $("peerHint").textContent = "Tailscale 상태를 가져오지 못했습니다"; }
+}
+function renderTs(ts) {
+  const ok = ts.installed && ts.state === "Running";
+  $("dTs").className = "dot" + (ok ? " ok" : ts.installed ? " warn" : ""); $("tTs").textContent = !ts.installed ? "Tailscale 미설치" : ok ? "Tailscale " + (ts.ips[0] || "") : "Tailscale " + ts.state;
+  const box = $("peers");
+  if (!ts.installed) { box.innerHTML = ""; $("peerHint").textContent = "Tailscale 이 설치되어 있지 않습니다. 방송 PC 와 연결하려면 양쪽 PC 에 필요합니다 (무료 개인 플랜)."; }
+  else if (!ok) { box.innerHTML = ""; $("peerHint").textContent = `Tailscale 상태: ${ts.state}. 시스템 트레이의 Tailscale 아이콘에서 로그인/연결하세요.`; }
+  else if (!ts.peers.length) { box.innerHTML = ""; $("peerHint").textContent = "같은 계정에 연결된 다른 기기가 없습니다. 방송 PC 에도 Tailscale 을 설치하고 같은 계정으로 로그인하세요."; }
+  else { $("peerHint").textContent = "방송 PC 를 클릭하면 주소가 자동으로 채워집니다."; }
+  if (ok && ts.peers.length) {
+    box.innerHTML = ts.peers.map((p) => `<div class="peer" data-ip="${esc(p.ip)}"><span class="dot ${p.online ? "ok" : ""}"></span><b>${esc(p.name)}</b><span style="color:var(--dim)">${esc(p.os)}</span><span style="flex:1"></span><code>${esc(p.ip)}</code></div>`).join("");
+    box.querySelectorAll(".peer").forEach((el) => el.onclick = () => { $("host").value = el.dataset.ip; markConn(); });
+    updFinal();
+  }
+  $("tsInstall").style.display = !ts.installed ? "" : "none"; $("tsDl").style.display = !ts.installed ? "" : "none";
+  if (ts.install && ts.install.message) $("tsMsg").textContent = ts.install.message;
+}
+$("tsRefresh").onclick = loadTs;
+$("tsInstall").onclick = async () => { try { const r = await api("/api/tailscale/install", "POST", {}); $("tsMsg").textContent = r.message || "";
+  const t = setInterval(async () => { const ts = await api("/api/tailscale"); renderTs(ts); if (!["downloading", "installing"].includes(ts.install.phase)) clearInterval(t); }, 3000); } catch (e) { toast(e.message); } };
+
+$("testBtn").onclick = async () => {
+  const el = $("testRes"); el.className = "result"; el.style.display = "block"; el.textContent = "테스트 중…";
+  try { const r = await api("/api/test", "POST", {server_url: buildUrl(), auth_token: $("token").value}); el.className = "result " + (r.ok ? "ok" : "bad"); el.textContent = (r.ok ? "✓ " : "✕ ") + r.message; }
+  catch (e) { el.className = "result bad"; el.textContent = "✕ " + e.message; }
+};
+$("saveConn").onclick = async () => {
+  try { const r = await api("/api/config", "PUT", {server_url: buildUrl(), auth_token: $("token").value}); connDirty = false; $("dirtyConn").style.display = "none"; toast(r.changed.length ? "저장하고 새 주소로 재연결합니다" : "변경 사항이 없습니다"); setTimeout(refreshStatus, 800); }
+  catch (e) { toast("저장 실패: " + e.message); }
+};
+
+/* 가사 인식 */
+function ovRow(k = "", v = "") {
+  const d = document.createElement("div"); d.className = "ov";
+  d.innerHTML = `<input type="text" placeholder="3 또는 찬양.pptx#3" value="${esc(k)}"><textarea placeholder="방송에 내보낼 가사">${esc(v)}</textarea><button class="b s d">삭제</button>`;
+  d.querySelectorAll("input,textarea").forEach((e) => e.oninput = markRec); d.querySelector("button").onclick = () => { d.remove(); markRec(); };
+  $("ovList").appendChild(d);
+}
+function markRec() { recDirty = true; $("dirtyRec").style.display = ""; }
+$("addOv").onclick = () => { ovRow(); markRec(); };
+$("ratio").oninput = () => { $("ratioV").textContent = Math.round($("ratio").value * 100) + "%"; markRec(); };
+["poll", "retry", "hb", "log"].forEach((id) => $(id).oninput = markRec);
+$("saveRec").onclick = async () => {
+  const mo = {}; document.querySelectorAll("#ovList .ov").forEach((r) => { const k = r.querySelector("input").value.trim(), v = r.querySelector("textarea").value; if (k) mo[k] = v; });
+  try { await api("/api/config", "PUT", {font_size_ratio: +$("ratio").value, poll_interval_sec: +$("poll").value, ppt_retry_sec: +$("retry").value,
+      heartbeat_sec: +$("hb").value, log_level: $("log").value, manual_overrides: mo}); recDirty = false; $("dirtyRec").style.display = "none"; toast("저장하고 적용했습니다"); }
+  catch (e) { toast("저장 실패: " + e.message); }
+};
+
+async function loadCfg() {
+  CFG = (await api("/api/config")).config; const u = parseUrl(CFG.server_url);
+  $("host").value = u.host; $("port").value = u.port; $("token").value = CFG.auth_token || ""; updFinal();
+  $("ratio").value = CFG.font_size_ratio; $("ratioV").textContent = Math.round(CFG.font_size_ratio * 100) + "%";
+  $("poll").value = CFG.poll_interval_sec; $("retry").value = CFG.ppt_retry_sec; $("hb").value = CFG.heartbeat_sec; $("log").value = CFG.log_level;
+  $("ovList").innerHTML = ""; Object.entries(CFG.manual_overrides || {}).forEach(([k, v]) => ovRow(k, v));
+  connDirty = recDirty = false; $("dirtyConn").style.display = $("dirtyRec").style.display = "none";
+}
+(async () => { await loadCfg(); await refreshStatus(); await loadTs(); setInterval(refreshStatus, 1500);
+  const h = location.hash.slice(1); if (h) document.querySelector(`.nav[data-tab=${h}]`)?.click(); })();
+</script>
+</body>
+</html>

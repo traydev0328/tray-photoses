@@ -17,9 +17,11 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
+import api
 from routes_static import setup_static
 from server_settings import app_dir, load_config, resource_dir
 from state import CaptionState
+from styles import StyleStore
 
 log = logging.getLogger("tray-caption-server")
 
@@ -39,25 +41,53 @@ def is_local(request: web.Request) -> bool:
     return request.remote in ("127.0.0.1", "::1", "localhost")
 
 
+def same_origin(request: web.Request) -> bool:
+    """브라우저가 다른 사이트에서 보낸 요청(CSRF)을 거른다. Origin 이 없으면(스크립트/CLI) 통과."""
+    origin = request.headers.get("Origin")
+    if not origin:
+        return True
+    from urllib.parse import urlparse
+    return urlparse(origin).netloc == request.host
+
+
 class Hub:
     """상태 + 브라우저 클라이언트 + 에이전트 연결을 묶어 관리."""
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, style_path=None):
         self.cfg = cfg
         self.state = CaptionState(cfg["heartbeat_timeout_sec"])
-        self.clients: set[web.WebSocketResponse] = set()
+        self.styles = StyleStore(style_path)
+        self.clients: set[web.WebSocketResponse] = set()   # 모니터 등 전체 상태 구독자
+        self.lite: set[web.WebSocketResponse] = set()      # 오버레이: 자막이 바뀔 때만 받는 경량 구독자
         self.agents: set[web.WebSocketResponse] = set()
+        self._last_lite: str | None = self.lite_payload()   # 접속 직후 이미 받은 값과 같으면 재전송하지 않는다
 
-    async def broadcast(self) -> None:
-        payload = json.dumps(self.state.snapshot(), ensure_ascii=False)
+    def lite_payload(self) -> str:
+        s = self.state
+        return json.dumps({"type": "state", "current": s.displayed, "next": s.next, "hidden": s.hidden},
+                          ensure_ascii=False, separators=(",", ":"))
+
+    async def _send_all(self, targets, payload: str) -> None:
         dead = []
-        for ws in list(self.clients):
+        for ws in list(targets):
             try:
                 await ws.send_str(payload)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.clients.discard(ws)
+            targets.discard(ws)
+
+    async def broadcast(self) -> None:
+        if self.clients:
+            await self._send_all(self.clients, json.dumps(self.state.snapshot(), ensure_ascii=False))
+        lite = self.lite_payload()
+        if lite != self._last_lite:                    # 변하지 않았으면 오버레이로는 보내지 않는다
+            self._last_lite = lite
+            await self._send_all(self.lite, lite)
+
+    async def broadcast_style(self) -> None:
+        msg = json.dumps({"type": "style", "style": self.styles.active}, ensure_ascii=False, separators=(",", ":"))
+        await self._send_all(self.lite | self.clients, msg)
 
 
 async def agent_ws(request: web.Request) -> web.WebSocketResponse:
@@ -102,18 +132,23 @@ async def client_ws(request: web.Request) -> web.WebSocketResponse:
     hub: Hub = request.app["hub"]
     ws = web.WebSocketResponse(heartbeat=20)
     await ws.prepare(request)
-    hub.clients.add(ws)
-    await ws.send_str(json.dumps(hub.state.snapshot(), ensure_ascii=False))
+    lite = request.query.get("lite") == "1"
+    target = hub.lite if lite else hub.clients
+    target.add(ws)
+    await ws.send_str(json.dumps({"type": "style", "style": hub.styles.active}, ensure_ascii=False))
+    await ws.send_str(hub.lite_payload() if lite else json.dumps(hub.state.snapshot(), ensure_ascii=False))
     try:
         async for _ in ws:
             pass
     finally:
-        hub.clients.discard(ws)
+        target.discard(ws)
     return ws
 
 
 def guard(request: web.Request) -> None:
     hub: Hub = request.app["hub"]
+    if not same_origin(request):
+        raise web.HTTPForbidden(text="cross-origin request blocked")
     if not hub.cfg.get("allow_remote_override") and not is_local(request):
         raise web.HTTPForbidden(text="override is allowed from localhost only")
 
@@ -160,7 +195,7 @@ async def override_reconnect(request: web.Request) -> web.Response:
             n += 1
         except Exception:
             pass
-    for ws in list(hub.clients):          # 브라우저 페이지에도 새로고침 신호
+    for ws in list(hub.clients | hub.lite):   # 브라우저 페이지에도 새로고침 신호
         try:
             await ws.send_str(json.dumps({"type": "reload_ws"}))
         except Exception:
@@ -183,7 +218,7 @@ async def watchdog(app: web.Application) -> None:
             if changed:
                 log.warning("agent heartbeat timeout (text frozen)")
             # 연결 상태 변화 또는 수신율 갱신을 위해 주기적으로 브로드캐스트
-            if hub.clients:
+            if hub.clients or hub.lite:
                 await hub.broadcast()
     except asyncio.CancelledError:
         pass
@@ -195,34 +230,59 @@ async def on_startup(app: web.Application) -> None:
 
 async def on_shutdown(app: web.Application) -> None:
     app["watchdog"].cancel()
-    for ws in list(app["hub"].clients | app["hub"].agents):
+    for ws in list(app["hub"].clients | app["hub"].lite | app["hub"].agents):
         await ws.close()
 
 
-def create_app(cfg: dict | None = None) -> web.Application:
+@web.middleware
+async def no_cache_mw(request: web.Request, handler):
+    resp = await handler(request)
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def create_app(cfg: dict | None = None, style_path=None, config_file=None) -> web.Application:
     cfg = cfg or load_config()
-    app = web.Application()
-    app["hub"] = Hub(cfg)
+    app = web.Application(middlewares=[no_cache_mw])
+    app["hub"] = Hub(cfg, style_path if style_path is not None else app_dir() / "style.json")
+    app["config_file"] = config_file
     app.router.add_get("/agent", agent_ws)
     app.router.add_get("/client", client_ws)
     app.router.add_get("/state", get_state)
     app.router.add_post("/override/text", override_text)
     app.router.add_post("/override/hide", override_hide)
     app.router.add_post("/override/reconnect", override_reconnect)
+    api.setup_api(app)
     setup_static(app, resource_dir() / "static")
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     return app
 
 
+def already_running(port: int) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1) as r:
+            return b'"version"' in r.read()
+    except Exception:
+        return False
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-tray", action="store_true", help="트레이 아이콘 없이 콘솔로 실행")
     ap.add_argument("--port", type=int)
+    ap.add_argument("--open-settings", action="store_true", help="시작하면서 설정 화면을 연다 (설치 직후 등)")
     args = ap.parse_args()
     cfg = load_config()
     if args.port:
         cfg["port"] = args.port
+    if already_running(cfg["port"]):                 # 이미 실행 중이면 새로 띄우지 않고 설정 화면만 연다
+        if args.open_settings:
+            from appwindow import open_window
+            open_window(f"http://localhost:{cfg['port']}/settings")
+        return
     setup_logging(cfg["log_level"])
     app = create_app(cfg)
     url = f"http://localhost:{cfg['port']}"
@@ -240,6 +300,9 @@ def main() -> None:
         web.run_app(app, host=cfg["host"], port=cfg["port"], print=None, handle_signals=False)
 
     threading.Thread(target=serve, daemon=True).start()
+    if args.open_settings:
+        from appwindow import open_window
+        threading.Timer(1.5, lambda: open_window(url + "/settings")).start()
     run_tray(app, url)
 
 

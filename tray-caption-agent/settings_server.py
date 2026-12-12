@@ -1,0 +1,206 @@
+"""에이전트 설정 GUI 서버: 127.0.0.1 전용 작은 웹 서버(표준 라이브러리). 트레이 '설정 열기'로 앱 창처럼 열린다."""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import autostart
+import tailscale_util
+from agent_settings import app_dir, resource_dir, save_config, validate_config
+
+log = logging.getLogger("tray-caption-agent.ui")
+VERSION = "1.1.0"
+
+
+def http_base(ws_url: str) -> str:
+    p = urlparse(ws_url)
+    return f"{'https' if p.scheme == 'wss' else 'http'}://{p.netloc}"
+
+
+def test_server(ws_url: str, token: str) -> dict:
+    """부작용 없는 연결 테스트: 서버의 /api/ping 을 호출해 도달 가능 여부, 토큰 일치 여부를 확인."""
+    try:
+        base = http_base(ws_url)
+    except ValueError:
+        return {"ok": False, "message": "주소 형식이 올바르지 않습니다"}
+    url = f"{base}/api/ping?token={urllib.request.quote(token or '')}"
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            d = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "message": f"서버가 응답했지만 오류입니다 (HTTP {e.code}). 서버 버전이 오래됐을 수 있습니다"}
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        reason = getattr(e, "reason", e)
+        return {"ok": False, "message": f"연결할 수 없습니다: {reason}. 주소/포트, 방송 PC 의 서버 실행 여부, Tailscale 연결을 확인하세요"}
+    ms = round((time.perf_counter() - t0) * 1000)
+    if d.get("auth_required") and not d.get("token_ok"):
+        return {"ok": False, "message": "서버에 연결됐지만 토큰이 맞지 않습니다", "latency_ms": ms}
+    return {"ok": True, "message": f"연결 성공 ({ms} ms) · 서버 v{d.get('version', '?')}", "latency_ms": ms}
+
+
+class SettingsServer:
+    def __init__(self, agent_app, port: int = 8766):
+        self.app = agent_app
+        self.want_port = port
+        self.port = port
+        self.httpd: ThreadingHTTPServer | None = None
+        self._ts_cache = (0.0, None)
+
+    def ts_status(self) -> dict:
+        t, v = self._ts_cache
+        if v is None or time.time() - t > 4:
+            v = tailscale_util.status()
+            self._ts_cache = (time.time(), v)
+        else:
+            v = dict(v, install=tailscale_util.install_status())
+        return v
+
+    # ---- 응답 데이터 ----
+    def status(self) -> dict:
+        a = self.app
+        level, text = a.status()
+        last = getattr(a, "last_snapshot", None) or {}
+        return {"level": level, "text": text, "ppt_status": a.ppt_status, "ppt_detail": a.ppt_detail,
+                "connected": a.ws.connected, "sent_count": a.ws.sent_count, "server_url": a.cfg["server_url"],
+                "last_slide": last.get("slide_index"), "last_text": last.get("current", ""),
+                "last_presentation": last.get("presentation", ""),
+                "autostart": autostart.is_enabled(), "autostart_supported": autostart.supported(),
+                "version": VERSION, "app_dir": str(app_dir())}
+
+    def start(self) -> None:
+        srv = self
+        mypage = resource_dir() / "ui" / "settings.html"
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):      # 콘솔 소음 방지
+                pass
+
+            def _hosts(self):
+                return {f"127.0.0.1:{srv.port}", f"localhost:{srv.port}"}
+
+            def _json(self, obj, code=200):
+                b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(b)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b)
+
+            def _safe(self, write: bool) -> bool:
+                """DNS 리바인딩/CSRF 방지: Host 는 localhost 계열만, 쓰기는 커스텀 헤더 + 같은 출처만."""
+                if self.headers.get("Host", "") not in self._hosts():
+                    self._json({"ok": False, "errors": ["bad host"]}, 403)
+                    return False
+                if write:
+                    origin = self.headers.get("Origin")
+                    if self.headers.get("X-Tray") != "1" or (origin and urlparse(origin).netloc not in self._hosts()):
+                        self._json({"ok": False, "errors": ["blocked"]}, 403)
+                        return False
+                return True
+
+            def _body(self) -> dict:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 200_000:
+                    raise ValueError("too large")
+                d = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(d, dict):
+                    raise ValueError("object required")
+                return d
+
+            def do_GET(self):
+                if not self._safe(False):
+                    return
+                path = urlparse(self.path).path
+                if path in ("/", "/settings"):
+                    try:
+                        b = mypage.read_bytes()
+                    except OSError:
+                        return self._json({"error": "ui/settings.html 없음"}, 500)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(b)))
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    self.wfile.write(b)
+                elif path == "/api/status":
+                    self._json(srv.status())
+                elif path == "/api/config":
+                    self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg}})
+                elif path == "/api/tailscale":
+                    self._json(srv.ts_status())
+                else:
+                    self._json({"error": "not found"}, 404)
+
+            def do_POST(self):
+                self._write()
+
+            def do_PUT(self):
+                self._write()
+
+            def _write(self):
+                if not self._safe(True):
+                    return
+                path = urlparse(self.path).path
+                try:
+                    body = self._body()
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._json({"ok": False, "errors": [str(e)]}, 400)
+                a = srv.app
+                if path == "/api/config" and self.command == "PUT":
+                    new, errs = validate_config(body, a.cfg)
+                    if errs:
+                        return self._json({"ok": False, "errors": errs}, 400)
+                    try:
+                        save_config(new)
+                    except OSError as e:
+                        return self._json({"ok": False, "errors": [f"config.json 저장 실패: {e}"]}, 500)
+                    changed = [k for k in new if new[k] != a.cfg.get(k)]
+                    a.apply_config(new)
+                    log.info("설정 저장/적용: %s", changed)
+                    self._json({"ok": True, "changed": changed,
+                                "restart_required": [k for k in changed if k == "log_level"]})
+                elif path == "/api/test":
+                    self._json(test_server(str(body.get("server_url", "")), str(body.get("auth_token", ""))))
+                elif path == "/api/reconnect":
+                    a.ws.force_reconnect()
+                    self._json({"ok": True})
+                elif path == "/api/autostart":
+                    if not autostart.supported():
+                        return self._json({"ok": False, "errors": ["설치된 exe 에서만 사용할 수 있습니다"]}, 400)
+                    autostart.set_enabled(bool(body.get("enabled")))
+                    self._json({"ok": True, "autostart": autostart.is_enabled()})
+                elif path == "/api/tailscale/install":
+                    ok = tailscale_util.start_install()
+                    self._json({"ok": ok, **tailscale_util.install_status()})
+                else:
+                    self._json({"error": "not found"}, 404)
+
+        last_err = None
+        for port in range(self.want_port, self.want_port + 11):      # 포트가 사용 중이면 다음 번호
+            try:
+                self.httpd = ThreadingHTTPServer(("127.0.0.1", port), H)
+                self.port = port
+                break
+            except OSError as e:
+                last_err = e
+        if self.httpd is None:
+            raise OSError(f"설정 화면 포트를 열 수 없습니다: {last_err}")
+        threading.Thread(target=self.httpd.serve_forever, daemon=True, name="settings-ui").start()
+        log.info("설정 화면: http://127.0.0.1:%d", self.port)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def stop(self) -> None:
+        if self.httpd:
+            self.httpd.shutdown()
+            self.httpd.server_close()

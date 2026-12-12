@@ -1,0 +1,74 @@
+name: release
+
+# v1.0.0 처럼 v 로 시작하는 태그를 푸시하면 Windows 에서 빌드해 GitHub Release 에 exe 를 자동 첨부한다.
+# (수동 실행: Actions 탭 > release > Run workflow > 태그 이름 입력)
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "릴리스 태그 (예: v1.0.1). 없으면 현재 커밋에 새로 만든다"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 의존성 + 테스트
+        shell: bash
+        run: |
+          pip install aiohttp websockets pystray Pillow python-pptx pytest pytest-asyncio pyinstaller pywin32
+          python -m pytest -q -W ignore
+
+      - name: 에이전트 exe
+        shell: bash
+        working-directory: tray-caption-agent
+        run: pyinstaller --noconfirm --onefile --windowed --icon=../installer/icon.ico --name=TrayCaptionAgent --add-data "ui;ui" --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py
+
+      - name: 서버 exe
+        shell: bash
+        working-directory: tray-caption-server
+        run: pyinstaller --noconfirm --onefile --windowed --icon=../installer/icon.ico --name=TrayCaptionServer --add-data "static;static" main.py
+
+      - name: 서버 exe 스모크 테스트
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath tray-caption-server\dist\TrayCaptionServer.exe -PassThru
+          Start-Sleep -Seconds 6
+          $o = Invoke-WebRequest http://127.0.0.1:8765/overlay -UseBasicParsing
+          if ($o.Content -notmatch "TRAY CAPTION Overlay") { throw "overlay.html 이 exe 에 포함되지 않음" }
+          Stop-Process -Id $p.Id -Force
+
+      - name: 설치 프로그램 (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc installer\tray-caption-agent-setup.iss
+          & $iscc installer\tray-caption-server-setup.iss
+
+      - name: GitHub Release 생성 + exe 첨부
+        shell: bash
+        run: |
+          gh release create "$TAG" \
+            installer/Output/TrayCaptionAgent_Setup.exe \
+            installer/Output/TrayCaptionServer_Setup.exe \
+            tray-caption-agent/dist/TrayCaptionAgent.exe \
+            tray-caption-server/dist/TrayCaptionServer.exe \
+            --title "TRAY CAPTION $TAG" \
+            --notes-file .github/release-notes.md \
+            --generate-notes \
+            --target "${{ github.sha }}"

@@ -23,7 +23,7 @@ jobs:
       - name: 에이전트 exe
         shell: bash
         working-directory: tray-caption-agent
-        run: pyinstaller --noconfirm --onefile --windowed --icon=../installer/icon.ico --name=TrayCaptionAgent --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py
+        run: pyinstaller --noconfirm --onefile --windowed --icon=../installer/icon.ico --name=TrayCaptionAgent --add-data "ui;ui" --hidden-import=win32timezone --hidden-import=pythoncom --hidden-import=win32com.client main.py
 
       - name: 서버 exe
         shell: bash
