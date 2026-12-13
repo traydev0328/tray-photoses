@@ -7,14 +7,16 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FD = "/usr/share/fonts/truetype/nanum/"
+FALLBACK_FONT = "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf"   # 나눔이 없는 Linux 환경용 대체 글꼴
 
 
 def fonts_available() -> bool:
-    return Path(FD + "NanumBarunGothicBold.ttf").exists()
+    return Path(FD + "NanumBarunGothicBold.ttf").exists() or Path(FALLBACK_FONT).exists()
 
 
 def font(name: str, size: int):
-    return ImageFont.truetype(FD + name, size)
+    p = Path(FD + name)
+    return ImageFont.truetype(str(p) if p.exists() else FALLBACK_FONT, size)
 
 
 def staff(d: ImageDraw.ImageDraw, x0, y0, x1, gap=12, notes=8):

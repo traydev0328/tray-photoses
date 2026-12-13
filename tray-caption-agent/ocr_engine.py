@@ -1,6 +1,12 @@
 """OCR 엔진: RapidOCR(PP-OCRv5, 한국어 인식 모델) + ONNX Runtime. 무료·오프라인·CPU 전용.
 
 모델 파일(약 18MB)은 exe 에 포함(models/)되며, 없으면 첫 사용 때 한 번 내려받아 설치 폴더의 models/ 에 저장한다.
+
+v1.1 (악보 가사 전용 파이프라인)
+  1) 기본 검출·인식
+  2) 줄 합치기: 글자 상자의 실제 빈틈으로 띄어쓰기, 하이픈('-')은 음절 이어짐으로 보고 붙임
+  3) 줄 재인식(redo): 악보 기호가 섞였거나 신뢰도가 낮은 줄은 그 줄만 잘라 다시 읽어 글자 누락을 복구
+  4) 놓친 줄 구제: 굵은 획(가사) 띠를 찾아 검출기가 통째로 놓친 줄을 다시 읽음
 """
 from __future__ import annotations
 
@@ -12,7 +18,7 @@ import urllib.request
 from pathlib import Path
 
 from agent_settings import app_dir, resource_dir
-from ocr_text import OcrLine
+from ocr_text import OcrLine, _is_text_like, group_rows, split_clusters, word_chars
 
 log = logging.getLogger("tray-caption-agent.ocr")
 
@@ -71,12 +77,16 @@ def download_models(progress=lambda msg: None, dest: Path | None = None) -> None
 class RapidOcrEngine:
     """스레드 안전하지 않으므로 호출은 한 스레드(OCR 작업 스레드)에서만 한다."""
 
-    name = "rapidocr-ppocrv5-ko-v2"
+    name = "rapidocr-ppocrv5-ko-v3"
 
-    def __init__(self, limit_side: int = 1280, threads: int = 0, fast_side: int = 0):
+    def __init__(self, limit_side: int = 1280, threads: int = 0, fast_side: int = 0,
+                 recover: bool = True, music_prep: bool = True, min_side: int = 0):
         self.limit_side = limit_side
         self.fast_side = fast_side
         self.threads = threads
+        self.recover = recover            # 줄 재인식 + 놓친 줄 구제 (느리지만 글자 누락 방지)
+        self.music_prep = music_prep      # 오선지·음표가 있는 슬라이드는 악보 전용 전처리 사용
+        self.min_side = min_side          # 너무 작은 이미지는 키워서 인식 (작은 글자 누락 방지)
         self._eng = None
         self._lock = threading.Lock()
 
@@ -115,16 +125,37 @@ class RapidOcrEngine:
             image = cv2.imdecode(data, cv2.IMREAD_COLOR)
             if image is None:
                 raise ValueError("이미지를 읽을 수 없습니다")
-        # 1단계: 큰 가사용 빠른 패스(긴 변 fast_side 로 축소) -> 결과가 부실하면 2단계: 원본 해상도(limit_side)로 정밀 재인식
+        # 작업 해상도를 limit_side 로 통일한다: 슬라이드를 어떤 크기로 내보내도 같은 결과가 나오게 한다
+        # (큰 이미지는 줄이고, ocr_min_side 를 켜면 아주 작은 이미지는 키운다)
         h, w = image.shape[:2]
+        up = 1.0
+        if self.min_side and max(h, w) < self.min_side:
+            up = self.min_side / max(h, w)
+        if up != 1.0:
+            import cv2
+            interp = cv2.INTER_AREA if up < 1.0 else cv2.INTER_CUBIC
+            image = cv2.resize(image, (max(1, round(w * up)), max(1, round(h * up))), interpolation=interp)
+            h, w = image.shape[:2]
+        lines = self._recognize_inner(image)
+        if up != 1.0:                                             # 좌표를 원본 크기로 되돌린다
+            for l in lines:
+                l.x /= up; l.y /= up; l.w /= up; l.h /= up
+                l.ink0 /= up; l.ink1 /= up; l.cw /= up
+                if l.chars:
+                    l.chars = [(c, a / up, b / up) for c, a, b in l.chars]
+        return lines
+
+    def _recognize_inner(self, image):
+        h, w = image.shape[:2]
+        # 1단계: 큰 가사용 빠른 패스(긴 변 fast_side 로 축소) -> 결과가 부실하면 2단계: 원본 해상도(limit_side)로 정밀 재인식
         if self.fast_side and max(h, w) > self.fast_side:
             import cv2
             k = self.fast_side / max(h, w)
             small = cv2.resize(image, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
             out = self._run(small, 1 / k)
             if self._good(out):
-                return self._finish(out, image, 1.0)
-        return self._finish(self._run(image, 1.0), image)
+                return self._recover_rows(self._finish(out, small, 1 / k), image)
+        return self._recover_rows(self._finish(self._run(image, 1.0), image), image)
 
     @staticmethod
     def _good(lines: list[OcrLine]) -> bool:
@@ -139,7 +170,7 @@ class RapidOcrEngine:
         chars = [c for c in chars if c[0].strip()]
         if len(chars) < 2:
             return fallback
-        if "".join(c[0] for c in chars) != "".join(fallback.split()):
+        if "".join(c[0] for c in chars) != "".join((fallback or "").split()):
             return fallback                                   # 글자가 서로 안 맞으면 모델 출력을 그대로 신뢰
         widths = sorted(c[2] - c[1] for c in chars)
         wmed = widths[len(widths) // 2] or 1.0
@@ -187,6 +218,33 @@ class RapidOcrEngine:
             out.append(l)
         return out
 
+    def _crop_recognize(self, image, x0, y0, x1, y1, target_h: float = 140.0, max_scale: float = 2.6):
+        """한 영역만 잘라 (가로세로 비율 유지) 키운 뒤 다시 인식하고 좌표를 원본으로 되돌린다."""
+        import cv2
+        import numpy as np
+        h, w = image.shape[:2]
+        x0, y0 = max(0, int(x0)), max(0, int(y0))
+        x1, y1 = min(w, int(x1)), min(h, int(y1))
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return []
+        crop = image[y0:y1, x0:x1]
+        k = min(max_scale, max(1.0, target_h / max(1, y1 - y0)))
+        if k > 1.05:
+            crop = cv2.resize(crop, (round(crop.shape[1] * k), round(crop.shape[0] * k)), interpolation=cv2.INTER_CUBIC)
+        pad = 12
+        crop = cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+        out = []
+        for l in self._run(crop, 1.0):
+            l.x = (l.x - pad) / k + x0; l.y = (l.y - pad) / k + y0
+            l.w /= k; l.h /= k
+            l.ink0 = (l.ink0 - pad) / k + x0 if l.ink0 else 0.0
+            l.ink1 = (l.ink1 - pad) / k + x0 if l.ink1 else 0.0
+            l.cw /= k
+            if l.chars:
+                l.chars = [(c, (a - pad) / k + x0, (b - pad) / k + x0) for c, a, b in l.chars]
+            out.append(l)
+        return out
+
     # ---- 줄 단위 후처리: 잉크(글자 획)의 실제 빈틈으로 띄어쓰기 확정 ----
     def _finish(self, lines: list[OcrLine], image, scale: float = 1.0) -> list[OcrLine]:
         try:
@@ -194,6 +252,152 @@ class RapidOcrEngine:
         except Exception:
             log.debug("잉크 기반 띄어쓰기 실패", exc_info=True)
             return lines
+
+    # ---- v1.1: 악보 슬라이드 글자 누락 복구 ----
+    def _recover_rows(self, lines: list[OcrLine], image) -> list[OcrLine]:
+        if not self.recover or not lines:
+            return lines
+        try:
+            import cv2
+            import numpy as np
+            gray = image if image.ndim == 2 else cv2.cvtColor(image[..., :3], cv2.COLOR_BGR2GRAY)
+            H, W = gray.shape[:2]
+            text_lines = [l for l in lines if _is_text_like(l.text) and word_chars(l.text) >= 2]
+            ref = max((l.h for l in text_lines), default=max((l.h for l in lines), default=0.0))
+            if ref <= 0:
+                return lines
+            staff = []
+            if self.music_prep:
+                try:
+                    import ocr_image
+                    staff = ocr_image.staff_groups(gray)
+                except Exception:
+                    staff = []
+            out: list[OcrLine] = []
+            for row in group_rows(lines):
+                if not self._row_suspect(row, ref, W, H, staff):
+                    out.extend(row)
+                    continue
+                fixed = self._redo_row(row, image, ref, staff)
+                out.extend(fixed if fixed else row)
+            # 검출기가 줄을 통째로 놓친 경우: 굵은 획 띠를 찾아 다시 읽는다
+            rescued = self._rescue_bands(image, out, ref)
+            if not rescued:
+                return out
+            try:
+                return merge_rows_by_ink(out + rescued, image)      # 구제한 줄도 잉크 빈틈으로 띄어쓰기 정리
+            except Exception:
+                return out + rescued
+        except Exception:
+            log.debug("줄 재인식 실패", exc_info=True)
+            return lines
+
+    @staticmethod
+    def _row_suspect(row: list[OcrLine], ref: float, W: int, H: int, staff) -> bool:
+        """이 줄을 다시 읽어 볼 가치가 있는가 (악보 기호 섞임 / 신뢰도 낮음 / 높이가 이상함 / 오선지와 겹침)."""
+        if any(not _is_text_like(l.text) for l in row):
+            return True
+        if min(l.conf for l in row) < 0.72:
+            return True
+        h = max(l.h for l in row)
+        if h > 1.55 * ref or h < 0.55 * ref:
+            return True
+        x0 = min(l.x for l in row); x1 = max(l.x1 for l in row)
+        y0 = min(l.y for l in row); y1 = max(l.y1 for l in row)
+        if (x1 - x0) > 0.9 * W and word_chars("".join(l.text for l in row)) > 12:
+            return True                                        # 화면 폭을 다 채운 줄 = 악보와 붙어 검출됐을 수 있음
+        for (sy0, sy1, _gap) in staff:
+            overlap = min(y1, sy1) - max(y0, sy0)
+            if overlap > 0.25 * (y1 - y0):
+                return True
+        return False
+
+    def _redo_row(self, row: list[OcrLine], image, ref: float, staff):
+        """줄 영역만 잘라 다시 읽고, 글자가 더 많이/더 정확히 나온 결과로 바꾼다."""
+        import cv2
+        h = max(l.h for l in row)
+        x0 = min(l.x for l in row); x1 = max(l.x1 for l in row)
+        y0 = min(l.y for l in row); y1 = max(l.y1 for l in row)
+        pad = 0.30 * h
+        base_w = word_chars(" ".join(l.text for l in row))
+        base_conf = min(l.conf for l in row)
+        cands = [(image, max(140.0, h * 1.6)), (image, h)]          # 확대본 + 원래 크기(확대가 오히려 흐릴 때)
+        if self.music_prep:
+            try:
+                import ocr_image
+                cands.append((ocr_image.remove_staff(image), max(140.0, h * 1.6)))
+            except Exception:
+                pass
+        best, best_score = None, (base_w, base_conf)
+        for src, th in cands:
+            got = self._crop_recognize(src, x0 - pad, y0 - pad, x1 + pad, y1 + pad, target_h=th)
+            # 후보에서 이 줄과 세로로 겹치는 것만 남긴다
+            keep = []
+            for l in got:
+                if l.h < 0.4 * h or l.conf < 0.55 or not _is_text_like(l.text):
+                    continue
+                ov = min(l.y1, y1 + pad) - max(l.y, y0 - pad)
+                if ov <= 0:
+                    continue
+                keep.append(l)
+            if not keep:
+                continue
+            keep.sort(key=lambda l: (round(l.cy / max(1.0, 0.5 * h)), l.x))
+            wc = word_chars(" ".join(l.text for l in keep))
+            cf = min(l.conf for l in keep)
+            score = (wc, cf)
+            if wc >= base_w and cf >= base_conf - 0.06 and score > best_score \
+                    and _keeps_chars(" ".join(l.text for l in row), " ".join(l.text for l in keep)):
+                # 조각으로 나뉘어 나와도 한 줄로 합쳐 둔다 (줄이 쪼개져 유령 줄이 생기는 것을 막는다)
+                import numpy as _np
+                gray = image if image.ndim == 2 else _np.dot(image[..., :3], [0.114, 0.587, 0.299])
+                try:
+                    merged_text = _row_text(keep, gray)
+                except Exception:
+                    merged_text = " ".join(l.text for l in keep)
+                best, best_score = [OcrLine(merged_text, x0, y0, x1 - x0, h, cf, 0.0, 0.0, 0.0, None, False)], score
+        return best
+
+    def _rescue_bands(self, image, lines: list[OcrLine], ref: float) -> list[OcrLine]:
+        """검출기가 놓친 가사 줄(굵은 획 띠)을 찾아 다시 읽는다."""
+        if not self.music_prep:
+            return []
+        try:
+            import ocr_image
+        except Exception:
+            return []
+        import numpy as np
+        H, W = image.shape[:2]
+        try:
+            bands = ocr_image.text_bands(image)
+        except Exception:
+            return []
+        extra: list[OcrLine] = []
+        for (bx0, by0, bx1, by1) in bands:
+            bh = by1 - by0
+            if bh < 0.5 * ref or (bx1 - bx0) < 2.0 * ref:
+                continue
+            covered = False
+            for l in lines:
+                ov = min(by1, l.y1) - max(by0, l.y)
+                if ov > 0.45 * bh:
+                    covered = True
+                    break
+            if covered:
+                continue
+            got = self._crop_recognize(image, bx0 - 0.45 * bh, by0 - 0.20 * bh, bx1 + 0.45 * bh, by1 + 0.20 * bh,
+                                       target_h=max(150.0, bh * 1.5))
+            if by0 < 0.12 * H and bh < 0.85 * ref:          # 화면 맨 위 띠의 작은 줄(제목·시계)은 구제 대상 아님
+                continue
+            good = [l for l in got if l.conf >= 0.68 and _is_text_like(l.text) and word_chars(l.text) >= 4
+                    and l.h >= 0.55 * ref]
+            have = {("".join(l.text.split())) for l in lines}
+            for l in good:
+                key = "".join(l.text.split())
+                if any(key and key in h for h in have):
+                    continue
+                extra.append(l)
+        return extra
 
 
 def _recover_gaps(lines, gray, redo):
@@ -249,49 +453,251 @@ def _ink_mask(gray):
     return dark if dark.mean() <= 0.5 else ~dark
 
 
+def _line_text(line: OcrLine, gray, x0: float = 0.0, x1: float = 0.0) -> str:
+    """한 상자의 글자를 잉크(획) 사이의 실제 빈틈으로 다시 띄어 쓴다 (모델이 넣은 공백은 믿지 않는다).
+    - 글자 상자와 인식 글자가 어긋나면 모델 출력을 그대로 쓴다 (글자를 잃지 않기 위해).
+    - 빈틈의 경계는 그 줄 안의 빈틈 분포에서 갈라지는 지점(Otsu)으로 정한다: 띄어쓰기만큼 크게 벌어진 곳만 공백.
+    - 하이픈('-')은 음절 이어짐 표시이므로 붙여 쓴다 ('가-득해' -> '가득해')."""
+    import numpy as np
+    chars = [c for c in (line.chars or []) if c[0].strip()]
+    if len(chars) < 2:
+        return line.text
+    if "".join(c[0] for c in chars) != "".join((line.text or "").split()):
+        return line.text
+    h = line.h
+    bx0, bx1 = int(max(0, line.x)), int(min(gray.shape[1], line.x + line.w))
+    by0, by1 = int(max(0, line.y + 0.10 * h)), int(min(gray.shape[0], line.y + 0.90 * h))
+    if bx1 - bx0 < 8 or by1 - by0 < 6:
+        return line.text
+    ink = _ink_mask(gray[by0:by1, bx0:bx1])
+    solid = ink.mean(axis=0) >= 0.30                       # 세로로 충분히 찬 획만 '글자'
+    ext = []
+    for c in chars:
+        a = max(0, int(c[1]) - bx0); b = min(len(solid), int(c[2]) - bx0)
+        if b <= a:
+            ext.append((a, a))
+            continue
+        idx = np.flatnonzero(solid[a:b])
+        ext.append((a + int(idx[0]), a + int(idx[-1])) if len(idx) else (a, b))
+    gaps = [e2[0] - e1[1] for e1, e2 in zip(ext, ext[1:])]
+    mw = float(np.median([c[2] - c[1] for c in chars])) or 1.0
+    boundary = _split_boundary(gaps, mw, h)
+    spaces = _model_spaces(line.text or "", chars)
+    out = chars[0][0]
+    for i, g in enumerate(gaps):
+        want_space = g > boundary or bool(spaces and spaces[i] and g > 0.7 * boundary)
+        if want_space:
+            ya = int(max(0, line.y + 0.25 * h)); yb = int(min(gray.shape[0], line.y + 0.75 * h))
+            if _is_hyphen(gray, ya, yb, bx0 + ext[i][1], bx0 + ext[i + 1][0], h):
+                want_space = False                         # 가운데 가로획 = 하이픈 -> 붙임
+        out += (" " if want_space else "") + chars[i + 1][0]
+    return out
+
+
+def _split_boundary(gaps, mw: float, h: float) -> float:
+    """줄 안의 글자 사이 빈틈을 '붙어 있음 / 띄어 씀' 두 무리로 가르는 경계값.
+    Otsu 방식(두 무리의 분산이 가장 크게 갈라지는 지점)을 쓰되, 양쪽 무리가 각각 2개 이상이 되게 한다
+    (아주 큰 빈틈 하나 때문에 경계가 튀는 것을 막는다)."""
+    import numpy as np
+    vals = sorted(float(g) for g in gaps if g >= 0)
+    fallback = max(0.30 * mw, 0.18 * h)
+    if len(vals) < 4 or (vals[-1] - vals[0]) < 0.20 * (np.median(vals) + 1):
+        return fallback
+    best, best_var = None, -1.0
+    for i in range(1, len(vals) - 2):
+        a, b = np.array(vals[:i + 1]), np.array(vals[i + 1:])
+        w = len(a) * len(b) / len(vals) ** 2
+        var = w * (a.mean() - b.mean()) ** 2
+        if var > best_var:
+            best_var, best = var, (vals[i] + vals[i + 1]) / 2
+    if best is None:
+        return fallback
+    return float(min(max(best, 0.15 * mw), 0.55 * h))
+
+
+def _model_spaces(text: str, chars) -> list[bool] | None:
+    """인식 모델이 넣은 공백 위치 (글자 i 와 i+1 사이). 글자가 어긋나면 None."""
+    seq = [c[0] for c in chars]
+    out = [False] * (len(seq) - 1)
+    j, pend = 0, False
+    for ch in text:
+        if ch == " ":
+            pend = True
+            continue
+        if j < len(seq) and ch == seq[j]:
+            if j > 0 and pend:
+                out[j - 1] = True
+            pend = False
+            j += 1
+        else:
+            return None
+    return out if j == len(seq) else None
+
+
+def _is_hyphen(gray, ya: int, yb: int, xa: float, xb: float, h: float) -> bool:
+    """두 글자 사이에 '가운데 높이의 짧은 가로획'(가사 하이픈)이 있는가.
+    배경의 세로 줄무늬(모아레)는 한 행에서 차지하는 폭이 좁으므로 행별 잉크 비율로 걸러진다."""
+    import numpy as np
+    x0, x1 = int(max(0, xa) + 1), int(min(gray.shape[1], xb) - 1)
+    if x1 - x0 < 3 or yb - ya < 4:
+        return False
+    band = gray[ya:yb, x0:x1].astype("float32")
+    if band.size == 0:
+        return False
+    ink = _ink_mask(band)
+    frac = ink.mean(axis=1)                       # 행마다 잉크가 차지하는 가로 비율
+    rows = frac >= 0.35
+    if not rows.any():
+        return False
+    first, last = int(np.argmax(rows)), int(len(rows) - np.argmax(rows[::-1]))
+    thick = last - first
+    if thick > 0.45 * (yb - ya) or thick < 0.03 * h:   # 세로로 꽉 찬 잉크 = 글자/음표
+        return False
+    mid = (yb - ya) / 2
+    return abs((first + last) / 2 - mid) < 0.30 * (yb - ya)
+
+
+_HYPHENS = "-–—―−"
+
+
+def _line_extents(line: OcrLine, gray):
+    """한 상자 안 글자들의 '잉크 좌우 끝'을 그 상자의 띠 안에서 구한다 (상자 여백·기울기 영향을 줄인다)."""
+    import numpy as np
+    chars = [c for c in (line.chars or []) if c[0].strip()]
+    if not chars:
+        return []
+    h = line.h
+    bx0 = int(max(0, line.x)); bx1 = int(min(gray.shape[1], line.x + line.w))
+    by0 = int(max(0, line.y + 0.12 * h)); by1 = int(min(gray.shape[0], line.y + 0.88 * h))
+    if bx1 - bx0 < 8 or by1 - by0 < 6:
+        return [(float(c[1]), float(c[2])) for c in chars]
+    solid = _ink_mask(gray[by0:by1, bx0:bx1]).mean(axis=0) >= 0.30
+    out = []
+    for c in chars:
+        a = max(0, int(c[1]) - bx0); b = min(len(solid), int(c[2]) - bx0)
+        if b <= a:
+            out.append((float(c[1]), float(c[2])))
+            continue
+        idx = np.flatnonzero(solid[a:b])
+        if len(idx):
+            out.append((float(bx0 + a + idx[0]), float(bx0 + a + idx[-1])))
+        else:
+            out.append((float(c[1]), float(c[2])))
+    return out
+
+
+def _keeps_chars(old: str, new: str) -> bool:
+    """재인식 결과가 기존 글자를 잃지 않았는가 (기존 글자열이 새 글자열의 부분 순서열이면 통과)."""
+    a = "".join(ch for ch in (old or "") if ch.isalnum())
+    b = "".join(ch for ch in (new or "") if ch.isalnum())
+    if not a:
+        return True
+    it = iter(b)
+    return all(ch in it for ch in a)
+
+
+def _row_chars(row: list[OcrLine], gray):
+    """줄 안 상자들의 [(글자, 잉크왼쪽, 잉크오른쪽, 상자, 모델공백앞)] (x 순)."""
+    out = []
+    for l in sorted(row, key=lambda l: l.x):
+        chars = [c for c in (l.chars or []) if c[0].strip()]
+        if not chars:
+            continue
+        ext = _line_extents(l, gray)
+        spaces = _model_spaces(l.text or "", chars) or [False] * max(0, len(chars) - 1)
+        for i, c in enumerate(chars):
+            a, b = ext[i]
+            out.append((c[0], a, b, l, bool(spaces[i - 1]) if i > 0 else False))
+    return out
+
+
+def _row_text(row: list[OcrLine], gray) -> str:
+    """한 줄의 글자 상자들을 순서대로 잇고, 잉크 빈틈으로 띄어쓰기를 확정한다.
+    - 줄 전체의 빈틈 분포로 '붙임/띄움' 경계를 한 번만 정한다.
+    - 하이픈('-') 글자와 그 양옆은 붙여 쓴다 (음절 이어짐 표시이므로 뒤에서 지운다)."""
+    import numpy as np
+    parts = sorted(row, key=lambda l: l.x)
+    if not any(l.chars for l in parts):
+        return merge_plain(parts)
+    entries = _row_chars(parts, gray)
+    if len(entries) < 2:
+        return merge_plain(parts)
+    h = float(np.median([l.h for l in parts])) or 1.0
+    gaps = [e2[1] - e1[2] for e1, e2 in zip(entries, entries[1:])]
+    mw = float(np.median([e[2] - e[1] for e in entries])) or 1.0
+    clean = [g for g, (a, b) in zip(gaps, zip(entries, entries[1:]))
+             if a[0] not in _HYPHENS and b[0] not in _HYPHENS]      # 하이픈 옆 빈틈은 통계에서 뺀다
+    boundary = _split_boundary(clean or gaps, mw, h)
+    text = entries[0][0]
+    model_spaced = any(e[4] for e in entries)            # 모델이 공백을 하나라도 판단했는가
+    for i, (ch, _a, _b, owner, mspace) in enumerate(entries[1:], start=1):
+        pch, _pa, _pb, powner, _ = entries[i - 1]
+        gap = gaps[i - 1]
+        if ch in _HYPHENS:                                     # 하이픈은 앞 음절에 붙인다 (뒤에서 지운다)
+            text += ch
+            continue
+        space = gap > boundary
+        if space and model_spaced and gap < 1.30 * boundary and not mspace:
+            space = False                                     # 경계 바로 위는 모델이 붙여 쓴 대로 (글자 모양 때문에 생긴 큰 틈)
+        if space and mspace and 0 < gap < 1.3 * mw:            # 모델도 여기서 끊어 읽었을 때만 하이픈으로 본다
+            ya = int(max(0, owner.y + 0.25 * owner.h)); yb = int(min(gray.shape[0], owner.y + 0.75 * owner.h))
+            if _is_hyphen(gray, ya, yb, _pb, _a, h):
+                space = False
+        text += (" " if space else "") + ch
+    return text
+
+
+def merge_plain(parts: list[OcrLine]) -> str:
+    """글자 상자가 없을 때: 모델 글자를 이어 붙이고 상자 사이만 띄운다."""
+    out = parts[0].text
+    for prev, cur in zip(parts, parts[1:]):
+        gap = (cur.ink0 or cur.x) - (prev.ink1 or prev.x1)
+        sep = " " if gap > 0.12 * max(prev.h, cur.h) else ""
+        out += sep + cur.text
+    return out
+
+
 def merge_rows_by_ink(lines: list[OcrLine], image, gap_h: float = 0.16, redo=None) -> list[OcrLine]:
-    """같은 줄의 상자들을 한 줄로 합치고, 글자 상자 중심 사이에 잉크가 비어 있는 틈(줄 높이의 gap_h 배 이상)이 있으면 공백을 넣는다.
-    인식 모델은 띄어쓰기를 자주 빠뜨리거나 잘못 넣으므로 모델의 공백은 쓰지 않는다."""
+    """같은 줄의 상자들을 한 줄로 합치고, 글자 상자의 실제 빈틈으로 띄어쓰기를 확정한다.
+    하이픈('-')은 음절 이어짐 표시로 보고 붙여 쓴다.
+    인식 모델은 띄어쓰기를 자주 빠뜨리거나 잘못 넣으므로 모델의 공백은 보조로만 쓴다."""
     import numpy as np
     from ocr_text import group_rows
+    import cv2
     gray = image if image.ndim == 2 else np.dot(image[..., :3], [0.114, 0.587, 0.299])
     H, W = gray.shape[:2]
+    k = 1.0
+    if max(H, W) > 1400:                                  # 인식과 같은 작업 해상도로 맞춰 빈틈 비율을 일정하게
+        k = 1400.0 / max(H, W)
+        gray = cv2.resize(gray, (max(1, round(W * k)), max(1, round(H * k))), interpolation=cv2.INTER_AREA)
+        lines = _scale_lines(lines, k)
+        H, W = gray.shape[:2]
     if redo is not None:
         lines = _recover_gaps(lines, gray, redo)
     out: list[OcrLine] = []
-    rows = []
     for r0 in group_rows(lines):                       # 한 줄이라도 아주 멀리 떨어진 상자(쪽번호 ↔ 워터마크 등)는 서로 다른 덩어리
-        r0 = sorted(r0, key=lambda l: l.x); cur = [r0[0]]
-        for prev, nx in zip(r0, r0[1:]):
-            if nx.x - (prev.x + prev.w) > 3.5 * max(prev.h, nx.h):
-                rows.append(cur); cur = []
-            cur.append(nx)
-        rows.append(cur)
-    for row in rows:
-        if any(not l.chars for l in row):
-            out.extend(row); continue
-        x0 = min(l.x for l in row); x1 = max(l.x + l.w for l in row)
-        y0 = min(l.y for l in row); y1 = max(l.y + l.h for l in row)
-        h = y1 - y0
-        chars = sorted((c for l in row for c in l.chars if c[0].strip()), key=lambda c: (c[1] + c[2]) / 2)
-        if len(chars) < 2:
-            out.extend(row); continue
-        ya, yb = int(max(0, y0 + 0.1 * h)), int(min(H, y1 - 0.1 * h))
-        xa, xb = int(max(0, x0)), int(min(W, x1 + 1))
-        if yb - ya < 4 or xb - xa < 4:
-            out.extend(row); continue
-        ink = _ink_mask(gray[ya:yb, xa:xb])
-        col = ink.sum(axis=0) >= max(1, 0.04 * (yb - ya))          # 이 열에 글자 획이 있는가
-        text = chars[0][0]
-        for prev, cur in zip(chars, chars[1:]):
-            cp, cc = int((prev[1] + prev[2]) / 2) - xa, int((cur[1] + cur[2]) / 2) - xa
-            cp, cc = max(0, cp), min(len(col) - 1, cc)
-            gap, best = 0, 0
-            for v in col[cp:cc + 1]:
-                gap = 0 if v else gap + 1
-                best = max(best, gap)
-            text += (" " if best > gap_h * h else "") + cur[0]
-        conf = min(l.conf for l in row)
-        out.append(OcrLine(text, x0, y0, x1 - x0, h, conf, min(c[1] for c in chars), max(c[2] for c in chars),
-                           sorted(c[2] - c[1] for c in chars)[len(chars) // 2], None, True))
+        for row in split_clusters(r0, 3.5):
+            if len(row) == 1 and not row[0].chars:
+                out.append(row[0])
+                continue
+            x0 = min(l.x for l in row); x1 = max(l.x1 for l in row)
+            y0 = min(l.y for l in row); y1 = max(l.y1 for l in row)
+            h = y1 - y0
+            text = _row_text(row, gray)
+            conf = min(l.conf for l in row)
+            cws = [l.cw for l in row if l.cw]
+            i0 = min((l.ink0 for l in row if l.ink0), default=x0)
+            i1 = max((l.ink1 for l in row if l.ink1), default=x1)
+            out.append(OcrLine(text, x0, y0, x1 - x0, h, conf, i0, i1,
+                               sorted(cws)[len(cws) // 2] if cws else 0.0, None, True))
+    return _scale_lines(out, 1.0 / k) if k != 1.0 else out
+
+
+def _scale_lines(lines: list[OcrLine], k: float) -> list[OcrLine]:
+    """OCR 줄 좌표를 k 배로 (글자 상자 포함)."""
+    out = []
+    for l in lines:
+        chars = [(c, a * k, b * k) for c, a, b in l.chars] if l.chars else None
+        out.append(OcrLine(l.text, l.x * k, l.y * k, l.w * k, l.h * k, l.conf,
+                           l.ink0 * k, l.ink1 * k, l.cw * k, chars, l.spaced))
     return out

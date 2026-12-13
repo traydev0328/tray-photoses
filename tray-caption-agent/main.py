@@ -32,7 +32,10 @@ class AgentApp:
         from ai_recog import AiRecognizer
         from agent_settings import resource_dir
         self.ai = AiRecognizer(cfg, usage_path=app_dir() / "ai_usage.json", key_dirs=[app_dir(), resource_dir()])
-        self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_det_side", 1280))),
+        self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_det_side", 1280)),
+                                                      recover=bool(cfg.get("ocr_recover", True)),
+                                                      music_prep=bool(cfg.get("ocr_music_prep", True)),
+                                                      min_side=int(cfg.get("ocr_min_side", 0))),
                            cache_path=app_dir() / "ocr_cache.json", ai=self.ai)
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
                                   on_deck=self._on_deck)

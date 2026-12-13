@@ -35,6 +35,10 @@ DEFAULTS = {
     "ocr_use_dict": True,            # 같은 PPT 의 글자 가사 + 사용자 사전으로 OCR 오인식 교정
     "ocr_snap_ratio": 0.84,          # 교정 유사도 기준 (낮을수록 더 많이 고침)
     "ocr_export_width": 1920,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
+    "ocr_det_side": 1280,            # 검출/인식에 쓰는 긴 변 길이(px). 크면 정확↑ 느림
+    "ocr_recover": True,             # 악보 가사 누락 복구: 의심 줄 재인식 + 놓친 줄 구제
+    "ocr_music_prep": True,          # 악보 슬라이드 전용 전처리(오선지·음표 분리)
+    "ocr_min_side": 0,               # 0=자동 확대 없음. 아주 작게 내보낸 슬라이드만 키우고 싶을 때 900~1200
     "ai_enabled": True,              # AI 재인식: 1단 검수에서 의심된 슬라이드만 Gemini 로 다시 읽음 (API 키가 있을 때만 동작)
     "ai_model": "gemini-3.5-flash-lite",
     "ai_fallback_models": ["gemini-3.1-flash-lite", "gemini-3.5-flash"],   # 과부하/한도일 때 순서대로 시도
@@ -122,6 +126,14 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
         else:
             errs.append("OCR 이미지 가로 해상도는 640~2560 사이 정수여야 합니다")
     num("ocr_snap_ratio", 0.6, 0.98, "가사 사전 교정 기준")
+    num("ocr_det_side", 640, 2560, "OCR 검출 해상도")
+    num("ocr_min_side", 0, 2560, "OCR 최소 확대 크기")
+    for k, label in (("ocr_recover", "가사 누락 복구"), ("ocr_music_prep", "악보 전용 전처리")):
+        if k in raw:
+            if isinstance(raw[k], bool):
+                new[k] = raw[k]
+            else:
+                errs.append(f"{k} 는 true/false 여야 합니다")
     if "ocr_use_dict" in raw:
         if isinstance(raw["ocr_use_dict"], bool):
             new["ocr_use_dict"] = raw["ocr_use_dict"]

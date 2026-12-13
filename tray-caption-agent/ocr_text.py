@@ -2,6 +2,11 @@
 
 처리 순서: 신뢰도 필터 -> 같은 줄 묶기(가로로 쪼개진 상자 합치기) -> 글자 높이 규칙(큰 글자만 가사) -> 잡음 정리.
 글자 높이 규칙은 PPT 텍스트 추출의 '최대 폰트의 80%' 규칙과 같은 생각이다 (상자 높이 ≈ 글자 크기).
+
+v1.1 추가
+  - normalize_lyrics: 악보 가사의 음절 표기 하이픈(`가-득해` -> `가득해`), 음표 기호(♪♬), 줄머리 번호를 정리.
+  - select_rows: 악보 기호 상자가 같은 줄에 섞여 들어와도 '글자 덩어리'만 골라 살린다 (줄 전체가 버려지지 않음).
+  - 곡 제목(보라색 큰 제목, ♬ 포함, 화면 위쪽)은 가사에서 제외.
 """
 from __future__ import annotations
 
@@ -27,6 +32,14 @@ class OcrLine:
     def cy(self) -> float:
         return self.y + self.h / 2
 
+    @property
+    def x1(self) -> float:
+        return self.x + self.w
+
+    @property
+    def y1(self) -> float:
+        return self.y + self.h
+
     def to_json(self) -> list:
         return [self.text, round(self.x, 1), round(self.y, 1), round(self.w, 1), round(self.h, 1), round(self.conf, 3),
                 round(self.ink0, 1), round(self.ink1, 1), round(self.cw, 1)]
@@ -40,10 +53,37 @@ class OcrLine:
 _JAMO_ALONE = re.compile(r"(?:(?<=\s)|^)[ㄱ-ㅎㅏ-ㅣ|ㅣ丨_~`]+(?=\s|$)")
 _JUNK_EDGES = re.compile(r"^[\s|ㅣ丨_~`'\"·•.,;:]+|[\s|ㅣ丨_~`·•]+$")
 _SPACES = re.compile(r"[ \t　]+")
+# --- 악보 가사 정리 규칙 -------------------------------------------------------
+_NOTE_SYMBOLS = re.compile(r"[♪♫♩♬🎵🎶]+")
+# 가사 중간/끝의 음절 연결 하이픈: '가-득해' -> '가득해', '뜻대-로--' -> '뜻대로', '주님이-' -> '주님이'
+_HYPHEN_AFTER_HANGUL = re.compile(r"(?<=[가-힣])[ \t]*[-–—―−]+")
+_HYPHEN_BEFORE_HANGUL = re.compile(r"[-–—―−]+(?=[가-힣])")
+_LONE_DASH_LINE = re.compile(r"^[\s\-–—―−•·~_]+$")
+_LEAD_DASH = re.compile(r"^[\s\-–—―−]+")
+_NUMBER_HEAD = re.compile(r"^\s*(?:\d{1,3}\s*[.)\]:]|[①-⑳]|[(（]\s*\d{1,3}\s*[)）])\s*")
+_QUOTES = str.maketrans({"'": "", "`": "", '"': "", "‘": "", "’": "", "“": "", "”": ""})
+
+
+def normalize_lyrics(text: str) -> str:
+    """악보 가사 표기를 방송용 문장으로 정리한다.
+    - 음표 기호(♪♬♩♫) 제거
+    - 가사 음절 하이픈 제거: '가-득해' -> '가득해', '뜻대-로--' -> '뜻대로', '주님이- 원하시는' -> '주님이 원하시는'
+    - 줄머리 번호(1. / ① / (1)) 제거, 앞뒤 따옴표·군더더기 제거
+    """
+    t = _NOTE_SYMBOLS.sub("", text or "")
+    t = _NUMBER_HEAD.sub("", t)
+    t = _HYPHEN_AFTER_HANGUL.sub("", t)          # 한글 뒤 하이픈: 음절 이어짐/늘임 표시 -> 붙임
+    t = _HYPHEN_BEFORE_HANGUL.sub("", t)         # 한글 앞 하이픈: '주님 -의' 같은 표기
+    t = _LONE_DASH_LINE.sub("", t)
+    t = _LEAD_DASH.sub("", t)
+    t = _SPACES.sub(" ", t).strip()
+    return t
 
 
 def clean_line(text: str) -> str:
     t = _JAMO_ALONE.sub(" ", text or "")
+    t = _JUNK_EDGES.sub("", t)
+    t = normalize_lyrics(t)
     t = _JUNK_EDGES.sub("", t)
     return _SPACES.sub(" ", t).strip()
 
@@ -63,6 +103,20 @@ def group_rows(lines: list[OcrLine]) -> list[list[OcrLine]]:
     return rows
 
 
+def split_clusters(row: list[OcrLine], gap_ratio: float = 3.5) -> list[list[OcrLine]]:
+    """한 줄 안에서 아주 멀리 떨어진 상자(가사 ↔ 곡 제목/쪽번호/악보 기호)는 서로 다른 덩어리로 나눈다."""
+    parts = sorted(row, key=lambda l: l.x)
+    if not parts:
+        return []
+    out = [[parts[0]]]
+    for prev, nx in zip(parts, parts[1:]):
+        if nx.x - prev.x1 > gap_ratio * max(prev.h, nx.h):
+            out.append([nx])
+        else:
+            out[-1].append(nx)
+    return out
+
+
 def row_text(row: list[OcrLine]) -> str:
     parts = sorted(row, key=lambda l: l.x)
     if len(parts) == 1 or all(p.spaced for p in parts):
@@ -79,43 +133,126 @@ def row_text(row: list[OcrLine]) -> str:
 
 
 _WORDCH = re.compile(r"[가-힣A-Za-z0-9]")
+_NOTE_ONLY = re.compile(r"^[\s♪♫♩♬🎵🎶\-–—―−·•~_|]*$")
+
+
+def word_chars(t: str) -> int:
+    return len(_WORDCH.findall(t or ""))
 
 
 def _is_text_like(t: str) -> bool:
     """악보 기호/장식선이 글자로 오인식된 것을 거른다: 글자(한글/영문/숫자)가 절반 이상이어야 한다."""
-    return len(_WORDCH.findall(t)) >= max(1, (len(t.replace(" ", "")) + 1) // 2)
+    t = t or ""
+    return word_chars(t) >= max(1, (len(t.replace(" ", "")) + 1) // 2)
+
+
+def _hangul_chars(t: str) -> int:
+    return len(re.findall(r"[가-힣]", t or ""))
+
+
+def _has_marker(t: str) -> bool:
+    """곡 제목 앞의 음표 표시(♪♬)가 'F','5',따옴표 따위로 잘못 읽힌 경우를 잡는다 (예: 'F 나 주님의 기쁨...')."""
+    return bool(re.match(r"^\s*[^\w가-힣\s]{0,2}[A-Za-z0-9'\u2018\u2019]\s+[가-힣]", t or ""))
+
+
+def _strip_marker(t: str) -> str:
+    return re.sub(r"^\s*[^\w가-힣\s]{0,2}[A-Za-z0-9'\u2018\u2019]\s+(?=[가-힣])", "", t or "").strip()
+
+
+def _looks_like_title(r: list[OcrLine], image_h: float, ref: float, image_w: float | None) -> bool:
+    """화면 맨 위 띠의 곡 제목(예: '모든 열방 주볼 때까지♬', 보라색 큰 제목)을 가사에서 제외."""
+    cy = sum(l.cy for l in r) / len(r)
+    h = max(l.h for l in r)
+    if cy > 0.20 * image_h:
+        return False
+    if any(_NOTE_SYMBOLS.search(l.text or "") for l in r):
+        return True
+    x0 = min(l.x for l in r)
+    x1 = max(l.x1 for l in r)
+    right_side = image_w is None or x0 > 0.45 * image_w
+    return bool(right_side and h < 0.85 * ref)
 
 
 def select_rows(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_conf: float = 0.5,
-                  min_h_frac: float = 0.02, image_w: float | None = None) -> str:
-    """lines -> 가사 문자열(줄바꿈 구분). ratio: 가장 큰 글자 줄 높이의 이 비율 이상만 채택.
+                min_h_frac: float = 0.02, image_w: float | None = None) -> list[tuple[str, float]]:
+    """lines -> [(가사 줄, 신뢰도)].
 
-    화면 위/아래 가장자리 띠(9%)에 있는 짧고 상대적으로 작은 줄(로고·쪽번호·워터마크)은 높이가 비슷해 보여도 버린다.
-    기준 높이는 '확실한 글자 줄'(2글자 이상, 신뢰도 0.6 이상)의 최대값이다. 악보 기호처럼 크지만 글자가 아닌 잡음이
-    기준을 끌어올려 진짜 가사가 탈락하는 일을 막는다."""
+    ratio: 가장 큰 글자 줄 높이의 이 비율 이상만 채택.
+    같은 줄에 악보 기호(오인식)가 섞여 있어도 그 덩어리만 버리고 글자 덩어리는 살린다.
+    """
     kept = []
     for ln in lines:
         t = clean_line(ln.text)
-        if not t or ln.conf < min_conf or ln.h < min_h_frac * image_h or not _is_text_like(t):
+        if not t or ln.conf < min_conf or ln.h < min_h_frac * image_h:
             continue
         kept.append(OcrLine(t, ln.x, ln.y, ln.w, ln.h, ln.conf, ln.ink0, ln.ink1, ln.cw, ln.chars, ln.spaced))
     if not kept:
         return []
-    rows = group_rows(kept)
-    heights = [max(l.h for l in r) for r in rows]
-    solid = [h for r, h in zip(rows, heights)
-             if len(_WORDCH.findall(row_text(r))) >= 2 and min(l.conf for l in r) >= 0.6]
+
+    clusters: list[list[OcrLine]] = []
+    for row in group_rows(kept):
+        clusters.extend(split_clusters(row))
+
+    def text_of(c: list[OcrLine]) -> str:
+        return clean_line(row_text(c))
+
+    heights = [max(l.h for l in c) for c in clusters]
+    solid = [h for c, h in zip(clusters, heights)
+             if word_chars(text_of(c)) >= 2 and _is_text_like(text_of(c)) and min(l.conf for l in c) >= 0.6]
     ref = max(solid) if solid else max(heights)
     thr = ref * ratio
 
-    def furniture(r, h) -> bool:
-        cy = sum(l.cy for l in r) / len(r)
-        width = max(l.x + l.w for l in r) - min(l.x for l in r)
+    def furniture(c, h) -> bool:
+        cy = sum(l.cy for l in c) / len(c)
+        width = max(l.x1 for l in c) - min(l.x for l in c)
         return ((cy < 0.09 * image_h or cy > 0.91 * image_h) and h < 0.9 * ref
                 and (image_w is None or width < 0.4 * image_w))
 
-    return [(clean_line(row_text(r)), min(l.conf for l in r)) for r, h in zip(rows, heights)
-            if h >= thr and not furniture(r, h) and len(_WORDCH.findall(row_text(r))) >= 2]
+    picked: list[tuple[str, float, float, float, float, list]] = []
+    for c, h in zip(clusters, heights):
+        t = text_of(c)
+        if h < thr or furniture(c, h) or not _is_text_like(t):
+            continue
+        # 글자 2개짜리 잡음('$AA', '||')은 버리고, 한글 2자('아멘')나 띄어쓴 줄은 살린다
+        if word_chars(t) < 2 or (word_chars(t) < 3 and not _hangul_chars(t) and " " not in t):
+            continue
+        width = max(l.x1 for l in c) - min(l.x for l in c)
+        conf = min(l.conf for l in c)
+        picked.append((t, conf, sum(l.cy for l in c) / len(c), min(l.x for l in c), width, c))
+
+    # 가사 본문(가장 큰 줄들)보다 위에 떨어져 있는 짧은 줄 = 곡 제목 -> 제외
+    block = [p for p in picked if p[4] and max(l.h for l in p[5]) >= 0.85 * ref and word_chars(p[0]) >= 3]
+    if block:
+        block_top = min(p[2] for p in block)
+        widths = sorted(p[4] for p in block)
+        block_w = widths[len(widths) // 2] or 1.0
+        kept = []
+        for p in picked:
+            h = max(l.h for l in p[5])
+            above = p[2] < block_top - 0.15 * ref
+            if above and h < 0.95 * ref and (p[4] < 0.80 * block_w or _has_marker(p[0])):
+                continue
+            kept.append(p)
+        picked = kept
+
+    # 맨 위 줄이 '음표 표시 + 곡 제목' 모양이고 아래에 같은 크기 이상의 가사 줄이 있으면 제목으로 본다
+    picked_sort = sorted(picked, key=lambda p: p[2])
+    if len(picked_sort) >= 2 and _has_marker(picked_sort[0][0]):
+        h0 = max(l.h for l in picked_sort[0][5])
+        if any(max(l.h for l in q[5]) >= 0.95 * h0 for q in picked_sort[1:]):
+            picked = picked_sort[1:]
+    picked = [( _strip_marker(p[0]) if _has_marker(p[0]) else p[0], p[1], p[2], p[3], p[4], p[5]) for p in picked]
+    picked = [p for p in picked if p[0]]
+    picked.sort(key=lambda p: (round(p[2] / max(1.0, 0.02 * image_h)), p[3]))
+    out: list[tuple[str, float]] = []
+    seen: set[str] = set()
+    for t, conf, _cy, _x, _w, _c in picked:
+        key = t.replace(" ", "")
+        if key in seen:                      # 같은 줄이 두 번 잡히면(재인식) 한 번만
+            continue
+        seen.add(key)
+        out.append((t, conf))
+    return out
 
 
 def select_lyrics(*a, **k) -> str:
