@@ -33,6 +33,7 @@ DEFAULTS = {
     "ocr_min_conf": 0.5,             # 인식 신뢰도 하한
     "ocr_text_min_pt": 28,           # 이 크기(pt)보다 작은 PPT 글자만 있으면 이미지 가사로 본다
     "ocr_use_dict": True,            # 같은 PPT 의 글자 가사 + 사용자 사전으로 OCR 오인식 교정
+    "ocr_use_corrector": True,       # 사전 스냅 뒤에 한국어 교정기(korean_corrector)로 띄어쓰기·한 글자 오타 교정
     "ocr_snap_ratio": 0.84,          # 교정 유사도 기준 (낮을수록 더 많이 고침)
     "ocr_export_width": 1920,        # OCR 에 쓰는 슬라이드 이미지 가로 해상도(px)
     "ocr_det_side": 1280,            # 검출/인식에 쓰는 긴 변 길이(px). 크면 정확↑ 느림
@@ -128,7 +129,8 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
     num("ocr_snap_ratio", 0.6, 0.98, "가사 사전 교정 기준")
     num("ocr_det_side", 640, 2560, "OCR 검출 해상도")
     num("ocr_min_side", 0, 2560, "OCR 최소 확대 크기")
-    for k, label in (("ocr_recover", "가사 누락 복구"), ("ocr_music_prep", "악보 전용 전처리")):
+    for k, label in (("ocr_recover", "가사 누락 복구"), ("ocr_music_prep", "악보 전용 전처리"),
+                     ("ocr_use_corrector", "한국어 교정기")):
         if k in raw:
             if isinstance(raw[k], bool):
                 new[k] = raw[k]

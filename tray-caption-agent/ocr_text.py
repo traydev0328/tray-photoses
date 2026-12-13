@@ -7,6 +7,11 @@ v1.1 추가
   - normalize_lyrics: 악보 가사의 음절 표기 하이픈(`가-득해` -> `가득해`), 음표 기호(♪♬), 줄머리 번호를 정리.
   - select_rows: 악보 기호 상자가 같은 줄에 섞여 들어와도 '글자 덩어리'만 골라 살린다 (줄 전체가 버려지지 않음).
   - 곡 제목(보라색 큰 제목, ♬ 포함, 화면 위쪽)은 가사에서 제외.
+
+v1.2 추가
+  - prune_row_junk: 같은 줄에 섞여 들어온 음표 머리·기둥(작은 1글자 상자)을 걸러낸다.
+  - apply_korean_correction / select_lyrics(correct=True): 최종 가사 문자열을 한국어 교정기
+    (korean_corrector)로 다듬는 연결점. 기본값은 꺼져 있어 순수 OCR 결과 선택 동작은 그대로다.
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ class OcrLine:
     cw: float = 0.0     # 평균 글자 폭
     chars: list | None = None   # [(글자, x_left, x_right)] 엔진이 채움 (캐시에는 저장하지 않음)
     spaced: bool = False        # True 이면 text 의 띄어쓰기를 이미 잉크 분석으로 확정함 (row_text 가 그대로 사용)
+    char_scores: list | None = None   # 글자별 신뢰도 (엔진이 채움, 캐시에는 저장하지 않음)
 
     @property
     def cy(self) -> float:
@@ -117,6 +123,37 @@ def split_clusters(row: list[OcrLine], gap_ratio: float = 3.5) -> list[list[OcrL
     return out
 
 
+def prune_row_junk(row: list[OcrLine]) -> list[OcrLine]:
+    """같은 줄로 묶인 상자 중 '음표 머리·기둥·장식선'을 글자로 오인식한 것을 걸러낸다.
+
+    악보 슬라이드는 가사 바로 위/아래에 음표가 붙어 있어, 낮은 신뢰도의 1글자 상자가 가사 줄에
+    끼어드는 일이 생긴다 (예: '나의 를삶을' 의 '를'). 가사 상자(여러 글자, 가장 큰 높이)와
+    세로 중심이 어긋나 있거나 높이가 확연히 작은 1글자 상자는 악보 기호로 본다.
+    같은 크기·같은 baseline 의 1글자 상자는 낱말이 쪼개진 정상 상자이므로 그대로 둔다.
+    """
+    if len(row) < 2:
+        return row
+    hs = sorted(l.h for l in row if l.h > 0)
+    if not hs:
+        return row
+    hmax = hs[-1]
+    hmed = hs[len(hs) // 2]
+    multi = [l for l in row if word_chars(l.text) >= 2]
+    if not multi:
+        return row
+    cys = sorted(l.cy for l in multi)
+    base = cys[len(cys) // 2]                      # 가사 글자의 세로 중심
+    drop: set[int] = set()
+    for i, l in enumerate(row):
+        if word_chars(l.text) >= 2:                # 두 글자 이상 = 글자로 본다
+            continue
+        tiny = l.h < 0.50 * hmed                  # 가사 글자의 절반도 안 되는 높이 = 음표/장식
+        off = abs(l.cy - base) > 0.30 * hmax and l.h < 0.72 * hmax
+        if tiny or off:
+            drop.add(i)
+    return [l for i, l in enumerate(row) if i not in drop]
+
+
 def row_text(row: list[OcrLine]) -> str:
     parts = sorted(row, key=lambda l: l.x)
     if len(parts) == 1 or all(p.spaced for p in parts):
@@ -132,6 +169,7 @@ def row_text(row: list[OcrLine]) -> str:
     return out
 
 
+_HANGUL_IN = re.compile(r"[가-힣]")
 _WORDCH = re.compile(r"[가-힣A-Za-z0-9]")
 _NOTE_ONLY = re.compile(r"^[\s♪♫♩♬🎵🎶\-–—―−·•~_|]*$")
 
@@ -191,7 +229,8 @@ def select_rows(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_co
 
     clusters: list[list[OcrLine]] = []
     for row in group_rows(kept):
-        clusters.extend(split_clusters(row))
+        for cluster in split_clusters(prune_row_junk(row)):
+            clusters.append(cluster)
 
     def text_of(c: list[OcrLine]) -> str:
         return clean_line(row_text(c))
@@ -255,12 +294,48 @@ def select_rows(lines: list[OcrLine], image_h: float, ratio: float = 0.6, min_co
     return out
 
 
-def select_lyrics(*a, **k) -> str:
-    return "\n".join(t for t, _ in select_rows(*a, **k) if t)
+def _spacing_broken(line: str) -> bool:
+    """OCR 이 띄어쓰기를 거의 못 넣은 줄인가.
+
+    교정기는 띄어쓰기를 믿지 않고 어절을 처음부터 다시 나누므로, 이미 제대로 띄어 쓴 줄에 그대로
+    들이대면 오히려 틀릴 수 있다 (예: '모두 다 함께' -> '모두다 함께', '먼저' -> '먼 저').
+    그래서 '붙은 덩어리가 아주 길거나 공백이 아예 없는' 줄만 교정 대상으로 삼는다.
+    """
+    t = (line or "").strip()
+    if len(_HANGUL_IN.findall(t)) < 4:
+        return False
+    if " " not in t:
+        return True
+    return max((len(tok) for tok in t.split()), default=0) >= 6
+
+
+def apply_korean_correction(text: str, only_sparse: bool = False) -> str:
+    """가사 문자열의 띄어쓰기·한 글자 오타를 한국어 교정기(korean_corrector)로 다듬는다.
+
+    줄 수와 순서는 그대로 둔다. only_sparse=True 이면 띄어쓰기가 무너진 줄(붙은 덩어리·공백 없음)만
+    교정해, 이미 올바로 띄어 쓴 줄은 건드리지 않는다.
+    교정기나 사전(ko_vocab.json)을 쓸 수 없으면 원문을 그대로 돌려준다
+    (교정 실패가 가사 자체를 잃게 해서는 안 된다).
+    """
+    if not text:
+        return text
+    try:
+        from korean_corrector import correct_korean_lines
+        lines = text.splitlines()
+        if not only_sparse:
+            return "\n".join(correct_korean_lines(lines))
+        return "\n".join(correct_korean_lines([ln])[0] if _spacing_broken(ln) else ln for ln in lines)
+    except Exception:                      # noqa: BLE001 - 교정기는 보조 단계: 실패해도 OCR 결과는 그대로
+        return text
+
+
+def select_lyrics(*a, correct: bool = False, **k) -> str:
+    """lines -> 가사 문자열. correct=True 이면 띄어쓰기가 무너진 줄만 교정기로 다듬는다."""
+    text = "\n".join(t for t, _ in select_rows(*a, **k) if t)
+    return apply_korean_correction(text, only_sparse=True) if correct else text
 
 
 _ODD = re.compile(r"[^가-힣0-9\s.,!?'\"~:;()\-·…’‘“”]")
-
 
 def review_flags(rows: list[tuple[str, float]], strict_conf: float = 0.9) -> list[str]:
     """1단 자동 검수: OCR 가사에서 사람이 확인해야 할 의심 사유 (비어 있으면 통과)."""

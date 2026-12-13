@@ -390,5 +390,7 @@ async def test_dict_built_from_deck_text_corrects_ocr_and_user_dict(image_deck, 
     assert len(ocr.dictionary) >= 1                      # 2번 슬라이드(글자 가사)가 사전에 들어갔다
     n = w.reload_user_dict("내가 누려왔던 모든 것들이\n내가 지나왔던 모든 시간이")
     assert n == 2
-    assert await wait_for(lambda: len(decks) >= 2 and decks[-1]["slides"][0] == "내가 누려왔던 모든 것들이\n내가 지나왔던 모든 시간이", timeout=20), decks[-1]["slides"][0]
+    # 사전이 늘면 다시 발행된다. 단 한국어 교정기(ocr_use_corrector)가 먼저 띄어쓰기를 되살려 두면
+    # 사전이 바꿀 글자가 없어 재발행이 없을 수 있으므로, '마지막으로 보낸 목록'이 기대값인지를 본다.
+    assert await wait_for(lambda: decks and decks[-1]["slides"][0] == "내가 누려왔던 모든 것들이\n내가 지나왔던 모든 시간이", timeout=20), decks[-1]["slides"][0]
     w.stop(); ocr.stop()

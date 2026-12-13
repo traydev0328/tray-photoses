@@ -10,15 +10,17 @@ v1.1 (악보 가사 전용 파이프라인)
 """
 from __future__ import annotations
 
+import difflib
 import logging
 import os
+import re
 import threading
 import time
 import urllib.request
 from pathlib import Path
 
 from agent_settings import app_dir, resource_dir
-from ocr_text import OcrLine, _is_text_like, group_rows, split_clusters, word_chars
+from ocr_text import OcrLine, _is_text_like, group_rows, prune_row_junk, split_clusters, word_chars
 
 log = logging.getLogger("tray-caption-agent.ocr")
 
@@ -77,16 +79,17 @@ def download_models(progress=lambda msg: None, dest: Path | None = None) -> None
 class RapidOcrEngine:
     """스레드 안전하지 않으므로 호출은 한 스레드(OCR 작업 스레드)에서만 한다."""
 
-    name = "rapidocr-ppocrv5-ko-v3"
+    name = "rapidocr-ppocrv5-ko-v4"      # 파이프라인이 바뀌면 올린다 (OCR 캐시 키에 들어가 이전 결과를 자동으로 버린다)
 
     def __init__(self, limit_side: int = 1280, threads: int = 0, fast_side: int = 0,
-                 recover: bool = True, music_prep: bool = True, min_side: int = 0):
+                 recover: bool = True, music_prep: bool = True, min_side: int = 0, confirm: bool = True):
         self.limit_side = limit_side
         self.fast_side = fast_side
         self.threads = threads
         self.recover = recover            # 줄 재인식 + 놓친 줄 구제 (느리지만 글자 누락 방지)
         self.music_prep = music_prep      # 오선지·음표가 있는 슬라이드는 악보 전용 전처리 사용
         self.min_side = min_side          # 너무 작은 이미지는 키워서 인식 (작은 글자 누락 방지)
+        self.confirm = confirm            # 낮은 신뢰도 글자만 확대 재인식으로 확인 (한 글자 오인식 교정)
         self._eng = None
         self._lock = threading.Lock()
 
@@ -154,8 +157,8 @@ class RapidOcrEngine:
             small = cv2.resize(image, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
             out = self._run(small, 1 / k)
             if self._good(out):
-                return self._recover_rows(self._finish(out, small, 1 / k), image)
-        return self._recover_rows(self._finish(self._run(image, 1.0), image), image)
+                return self._recover_rows(self._finish(self._confirm_chars(out, image), small, 1 / k), image)
+        return self._recover_rows(self._finish(self._confirm_chars(self._run(image, 1.0), image), image), image)
 
     @staticmethod
     def _good(lines: list[OcrLine]) -> bool:
@@ -188,10 +191,11 @@ class RapidOcrEngine:
         for n, (box, txt, sc) in enumerate(zip(r.boxes, r.txts, r.scores)):
             xs, ys = [p[0] * scale for p in box], [p[1] * scale for p in box]
             txt = str(txt)
-            ink = (0.0, 0.0, 0.0); chs = None
+            ink = (0.0, 0.0, 0.0); chs = None; csc = None
             try:
                 if wr and n < len(wr) and wr[n]:
                     chars = [(c[0], min(p[0] for p in c[2]) * scale, max(p[0] for p in c[2]) * scale) for c in wr[n]]
+                    csc = [float(c[1]) for c in wr[n]]           # 글자별 신뢰도 (낮은 글자만 골라 다시 읽는 데 쓴다)
                     txt = self.respace(chars, txt)
                     chs = chars
                     ink = (min(c[1] for c in chars), max(c[2] for c in chars),
@@ -199,6 +203,7 @@ class RapidOcrEngine:
             except Exception:
                 log.debug("띄어쓰기 복원 실패", exc_info=True)
             out.append(OcrLine(txt, float(min(xs)), float(min(ys)), float(max(xs) - min(xs)), float(max(ys) - min(ys)), float(sc), *map(float, ink), chars=chs))
+            out[-1].char_scores = csc
         return out
 
     def _redo_crop(self, gray):
@@ -252,6 +257,128 @@ class RapidOcrEngine:
         except Exception:
             log.debug("잉크 기반 띄어쓰기 실패", exc_info=True)
             return lines
+
+    # ---- v1.2: 글자 단위 확인 (ㅂ/ㅁ, ㅗ/ㅡ 같은 한 글자 오인식 교정) ----
+    #   RapidOCR 은 글자별 신뢰도를 준다. 신뢰도가 낮은 글자만 골라 (1) 그 글자만 확대해 다시 읽고
+    #   (2) 그 줄 전체를 확대·이진화해 다시 읽어 글자 위치별로 따져, 여러 변형이 같은 글자를 가리킬 때만 바꾼다.
+    def _confirm_chars(self, lines: list[OcrLine], image, max_tries: int = 6) -> list[OcrLine]:
+        if not self.confirm or not lines:
+            return lines
+        import cv2
+        gray = image if image.ndim == 2 else cv2.cvtColor(image[..., :3], cv2.COLOR_BGR2GRAY)
+        H = image.shape[0]
+        ref = max((l.h for l in lines if _is_text_like(l.text) and word_chars(l.text) >= 2),
+                  default=max((l.h for l in lines), default=0.0))
+        if ref <= 0:
+            return lines
+        tries = 0
+        for l in lines:
+            if tries >= max_tries:
+                break
+            if not l.chars or not l.char_scores or len(l.chars) != len(l.char_scores):
+                continue
+            if l.h < 0.70 * ref or word_chars(l.text) < 3:
+                continue
+            if l.cy < 0.25 * H and l.h < 0.92 * ref:          # 화면 위쪽의 작은 줄 = 곡 제목/창 제목
+                continue
+            low = [i for i, (ch, _a, _b) in enumerate(l.chars)
+                   if l.char_scores[i] < 0.96 and _HANGUL.match(ch)]
+            for i in low:
+                if tries >= max_tries:
+                    break
+                if not _text_matches_chars(l):
+                    continue
+                tries += 1
+                new = self._confirm_one(l, i, image, gray)
+                if new and new != l.chars[i][0]:
+                    _replace_char(l, i, new)
+        return lines
+
+    def _confirm_one(self, line: OcrLine, i: int, image, gray) -> str | None:
+        """한 글자만 다시 읽어 본다. 확실할 때만 새 글자를 돌려준다."""
+        import cv2
+        old = line.chars[i][0]
+        x0, x1 = line.chars[i][1], line.chars[i][2]
+        h = line.h
+        # (1) 그 글자만 떼어 확대: 글자 모양 자체가 분명한 경우(ㅂ/ㅁ 구별 등)에 강하다
+        a0 = int(max(0, x0 - 0.10 * h)); a1 = int(min(image.shape[1], x1 + 0.10 * h))
+        b0 = int(max(0, line.y - 0.28 * h)); b1 = int(min(image.shape[0], line.y + line.h + 0.28 * h))
+        crop = image[b0:b1, a0:a1]
+        if crop.size:
+            votes: dict[str, list[float]] = {}
+            for img in (self._up(crop, 2), self._up(crop, 3), self._up(gray[b0:b1, a0:a1], 2, True),
+                        self._otsu(gray[b0:b1, a0:a1], 2)):
+                for t, sc in self._read_letters(img):
+                    if len(t) == 1:
+                        votes.setdefault(t, []).append(sc[0])
+            best = max(votes.items(), key=lambda kv: (len(kv[1]), max(kv[1]))) if votes else None
+            if best and best[0] != old and _HANGUL.match(best[0]) \
+                    and len(best[1]) >= 3 and max(best[1]) >= 0.92 \
+                    and sum(1 for s in best[1] if s >= 0.90) >= 2 \
+                    and len(votes.get(old, [])) < len(best[1]):
+                return best[0]
+        # (2) 그 줄 전체를 확대/이진화해 다시 읽고, 같은 자리의 글자만 견준다 (주변 글자가 모두 그대로일 때만)
+        if line.char_scores[i] >= 0.85:                  # 아주 낮은 글자만 줄 단위 재인식 (느리기 때문)
+            return None
+        base, idx, scol = _letters(line)
+        if i not in idx:
+            return None
+        k = idx.index(i)
+        a0 = int(max(0, line.x - 0.25 * h)); a1 = int(min(image.shape[1], line.x + line.w + 0.25 * h))
+        b0 = int(max(0, line.y - 0.30 * h)); b1 = int(min(image.shape[0], line.y + line.h + 0.30 * h))
+        crop = image[b0:b1, a0:a1]
+        if crop.size == 0:
+            return None
+        g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        votes = {n: {} for n in range(len(base))}
+        for img in (self._up(crop, 2), self._up(g, 2, True), self._otsu(g, 2)):
+            for got, gsc in self._read_letters(img):
+                sm = difflib.SequenceMatcher(None, base, got, autojunk=False)
+                if sm.ratio() < 0.5:
+                    continue
+                for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                    if tag in ("equal", "replace") and (i2 - i1) == (j2 - j1):
+                        for off in range(i2 - i1):
+                            votes[i1 + off].setdefault(got[j1 + off], []).append(gsc[j1 + off])
+        cand = {ch: v for ch, v in votes.get(k, {}).items()
+                if ch != base[k] and _HANGUL.match(ch) and len(v) >= 3
+                and max(v) >= max(0.92, scol[k] + 0.03)}
+        if not cand:
+            return None
+        best = max(cand.items(), key=lambda kv: (len(kv[1]), max(kv[1])))
+        for n, d in votes.items():                       # 주변 글자는 기존 판독과 같아야 한다
+            if n == k or not d:
+                continue
+            if max(d.items(), key=lambda kv: (len(kv[1]), max(kv[1])))[0] != base[n]:
+                return None
+        return best[0]
+
+    @staticmethod
+    def _up(img, k: float, gray: bool = False):
+        import cv2
+        big = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+        return cv2.cvtColor(big, cv2.COLOR_GRAY2BGR) if gray else big
+
+    @staticmethod
+    def _otsu(gray, k: float):
+        import cv2
+        big = cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+        _, th = cv2.threshold(big, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        return cv2.cvtColor(th, cv2.COLOR_GRAY2BGR)
+
+    def _read_letters(self, img) -> list[tuple[str, list[float]]]:
+        """작은 변형 이미지 하나에서 [(글자만 이은 문자열, 글자별 점수)]"""
+        out = []
+        for l in self._run(img, 1.0):
+            if not l.chars:
+                continue
+            t = "".join(c[0] for c in l.chars if _WORDCH.match(c[0]))
+            if not t:
+                continue
+            sc = [l.char_scores[i] for i, c in enumerate(l.chars) if _WORDCH.match(c[0])] \
+                if l.char_scores and len(l.char_scores) == len(l.chars) else [1.0] * len(t)
+            out.append((t, sc))
+        return out
 
     # ---- v1.1: 악보 슬라이드 글자 누락 복구 ----
     def _recover_rows(self, lines: list[OcrLine], image) -> list[OcrLine]:
@@ -401,7 +528,11 @@ class RapidOcrEngine:
 
 
 def _recover_gaps(lines, gray, redo):
-    """같은 줄의 두 상자 사이에 글자 크기 이상으로 벌어진 구간에 글자 획이 있으면, 검출기가 놓친 낱말로 보고 그 구간만 다시 인식한다."""
+    """같은 줄의 두 상자 사이에 글자 크기 이상으로 벌어진 구간에 글자 획이 있으면, 검출기가 놓친 낱말로 보고 그 구간만 다시 인식한다.
+
+    주의: 넓은 틈(낱말 하나가 통째로 빠진 자리)에서 1글자만 읽히면 그 낱말을 일부만 읽은 것이므로
+    넣지 않는다. 악보에서 음표·기둥이 섞여 '를' 같은 획자 하나가 끼어들던 원인이다.
+    """
     import numpy as np
     from ocr_text import group_rows
     H, W = gray.shape[:2]
@@ -409,16 +540,20 @@ def _recover_gaps(lines, gray, redo):
     for row in group_rows(lines):
         row = sorted(row, key=lambda l: l.x)
         h = max(l.h for l in row)
-        spans = [(int(prev.x + prev.w), int(cur.x), min(prev.y, cur.y), max(prev.y + prev.h, cur.y + cur.h), 0.6)
+        widths = sorted((l.cw or (l.w / max(1, word_chars(l.text)))) for l in row if (l.cw or word_chars(l.text)))
+        mw = widths[len(widths) // 2] if widths else 0.5 * h      # 그 줄의 한 글자 폭
+        spans = [(int(prev.x + prev.w), int(cur.x), min(prev.y, cur.y), max(prev.y + prev.h, cur.y + cur.h), 0.6, False)
                  for prev, cur in zip(row, row[1:])]
         if h >= 20:                                              # 줄 양끝 바깥에 놓친 낱말이 있는지도 본다 (최대 글자 높이의 2.5배 폭)
             f, l_ = row[0], row[-1]
-            spans.append((int(f.x - 2.5 * h), int(f.x), f.y, f.y + f.h, 0.0))
-            spans.append((int(l_.x + l_.w), int(l_.x + l_.w + 2.5 * h), l_.y, l_.y + l_.h, 0.0))
-        for a, b, ya, yb, minw in spans:
+            spans.append((int(f.x - 2.5 * h), int(f.x), f.y, f.y + f.h, 0.0, True))
+            spans.append((int(l_.x + l_.w), int(l_.x + l_.w + 2.5 * h), l_.y, l_.y + l_.h, 0.0, True))
+        for a, b, ya, yb, minw, edge in spans:
             a, b = max(0, a), min(W, b)
             if b - a < max(minw * h, 0.5 * h):
                 continue
+            # 상자 '사이'의 넓은 틈(낱말 하나 이상 누락)에서만 1글자 결과를 의심한다. 줄 양끝은 탐색 범위가 넓을 뿐이다.
+            wide = (not edge) and (b - a) > 1.8 * max(mw, 1.0)
             y0 = int(max(0, ya)); y1 = int(min(H, yb))
             seg = gray[y0:y1, a:b]
             if seg.size == 0 or seg.shape[1] < 4:
@@ -434,8 +569,12 @@ def _recover_gaps(lines, gray, redo):
                 if l.chars:
                     l.chars = [(c, p1 + xa, p2 + xa) for c, p1, p2 in l.chars]
                     l.ink0 += xa; l.ink1 += xa
-                if l.conf >= 0.6 and len(l.text.strip()) >= 1 and l.h >= 0.6 * h:
-                    extra.append(l)
+                t = "".join(c for c in (l.text or "") if _WORDCH.match(c))
+                if l.conf < 0.6 or len(t) < 1 or l.h < 0.6 * h:
+                    continue
+                if wide and len(t) < 2:                        # 넓은 틈에서 1글자 = 낱말의 일부만 읽힌 것 -> 환각 방지
+                    continue
+                extra.append(l)
     return lines + extra
 
 
@@ -586,6 +725,44 @@ def _line_extents(line: OcrLine, gray):
     return out
 
 
+_HANGUL = re.compile(r"[가-힣]")
+_WORDCH = re.compile(r"[가-힣A-Za-z0-9]")
+
+
+def _letters(line: OcrLine) -> tuple[str, list[int], list[float]]:
+    """줄의 (글자만 이은 문자열, 원래 글자 인덱스, 글자별 점수). 하이픈·기호는 뺀다."""
+    s: list[str] = []; idx: list[int] = []; sc: list[float] = []
+    for i, (ch, _a, _b) in enumerate(line.chars or []):
+        if _WORDCH.match(ch):
+            s.append(ch); idx.append(i)
+            sc.append(line.char_scores[i] if line.char_scores and i < len(line.char_scores) else 1.0)
+    return "".join(s), idx, sc
+
+
+def _text_matches_chars(line: OcrLine) -> bool:
+    """text 의 비공백 글자 수와 글자 상자 수가 맞을 때만 글자를 바꿀 수 있다 (띄어쓰기 보존)."""
+    if not line.chars:
+        return False
+    return len([c for c in (line.text or "") if not c.isspace()]) == len(line.chars)
+
+
+def _replace_char(line: OcrLine, i: int, new: str) -> None:
+    """글자 상자 하나의 글자만 바꾸고, 공백 간격을 그대로 둔 채 text 를 다시 만든다."""
+    ch, a, b = line.chars[i]
+    line.chars[i] = (new, a, b)
+    if line.char_scores and i < len(line.char_scores):
+        line.char_scores[i] = 1.0                 # 확인된 글자 -> 다시 확인하지 않는다
+    out = []
+    k = 0
+    for c in line.text or "":
+        if c.isspace():
+            out.append(c)
+        else:
+            out.append(new if k == i else c)
+            k += 1
+    line.text = "".join(out)
+
+
 def _keeps_chars(old: str, new: str) -> bool:
     """재인식 결과가 기존 글자를 잃지 않았는가 (기존 글자열이 새 글자열의 부분 순서열이면 통과)."""
     a = "".join(ch for ch in (old or "") if ch.isalnum())
@@ -684,6 +861,7 @@ def merge_rows_by_ink(lines: list[OcrLine], image, gap_h: float = 0.16, redo=Non
     out: list[OcrLine] = []
     for r0 in group_rows(lines):                       # 한 줄이라도 아주 멀리 떨어진 상자(쪽번호 ↔ 워터마크 등)는 서로 다른 덩어리
         for row in split_clusters(r0, 3.5):
+            row = prune_row_junk(row)                  # 음표 머리·기둥을 글자로 오인식한 상자는 뺀다
             if len(row) == 1 and not row[0].chars:
                 out.append(row[0])
                 continue

@@ -161,6 +161,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
   <div class="card"><h2>가사 사전 (오인식 교정) <span style="flex:1"></span><button class="tgl" id="oDict"></button></h2>
     <div class="hint" style="margin:0 0 10px">같은 PPT 에 글자로 들어 있는 가사(미리보기 박스, 다른 슬라이드)를 자동으로 모아 두고, OCR 결과가 그 줄과 거의 같으면(한두 글자 차이) 사전의 글자·띄어쓰기로 고칩니다.
       아래에 자주 쓰는 찬양 가사를 붙여 넣으면 그 가사도 사전에 들어갑니다 (한 줄에 한 소절, 앞의 번호/♪ 는 무시).</div>
+    <div class="row" style="margin:0 0 10px"><button class="tgl" id="oCorr"></button><b style="margin-left:8px">한국어 교정기</b><span class="hint" style="margin:0 0 0 8px">사전으로 고친 뒤에도 남은 띄어쓰기·한 글자 오타를 한 번 더 다듬습니다 (korean_corrector).</span></div>
     <textarea id="dictText" style="width:100%;height:150px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit" placeholder="예)&#10;내가 누려왔던 모든 것들이&#10;주 은혜 놀라워 나 같은 죄인 살리신"></textarea>
     <div class="row" style="margin-top:10px"><button class="b p" id="dictSave">사전 저장</button><span class="hint" id="dictInfo" style="margin:0"></span></div></div>
   <div class="card"><h2>AI 재인식 (Gemini) <span style="flex:1"></span><button class="tgl" id="aiOn"></button></h2>
@@ -396,6 +397,7 @@ setTimeout(() => { if ($("splash")) splashOff("응답이 늦습니다 — 프로
 /* 가사 사전 */
 async function loadDict() { try { const d = await api("/api/dict"); $("dictText").value = d.text; $("dictInfo").textContent = `사용자 ${d.user_lines}줄 · 전체(PPT 자동 포함) ${d.total_lines}줄`; } catch (e) {} }
 $("oDict").onclick = async () => { const on = !$("oDict").classList.contains("on"); $("oDict").classList.toggle("on", on); try { await api("/api/config", "PUT", { ocr_use_dict: on }); CFG.ocr_use_dict = on; toast(on ? "가사 사전 교정 켬" : "가사 사전 교정 끔"); } catch (e) { toast("저장 실패: " + e.message); } };
+$("oCorr").onclick = async () => { const on = !$("oCorr").classList.contains("on"); $("oCorr").classList.toggle("on", on); try { await api("/api/config", "PUT", { ocr_use_corrector: on }); CFG.ocr_use_corrector = on; toast(on ? "한국어 교정기 켬" : "한국어 교정기 끔"); } catch (e) { $("oCorr").classList.toggle("on", !on); toast("저장 실패: " + e.message); } };
 $("dictSave").onclick = async () => { try { const r = await api("/api/dict", "PUT", { text: $("dictText").value }); $("dictInfo").textContent = `사용자 ${r.user_lines}줄 · 전체 ${r.total_lines}줄`; toast("사전을 저장하고 적용했습니다"); } catch (e) { toast("저장 실패: " + e.message); } };
 
 /* AI 재인식 */
@@ -421,7 +423,7 @@ $("aiTest").onclick = async () => {
   loadAi();
 };
 setTimeout(loadAi, 700); setInterval(() => { if (!document.hidden) loadAi(); }, 5000);
-setTimeout(() => { loadDict(); $("oDict").classList.toggle("on", CFG.ocr_use_dict !== false); }, 600);
+setTimeout(() => { loadDict(); $("oDict").classList.toggle("on", CFG.ocr_use_dict !== false); $("oCorr").classList.toggle("on", CFG.ocr_use_corrector !== false); }, 600);
 
 /* ---------- 단축키 ---------- */
 const HK = { data: null, bind: {}, on: true, cap: null };

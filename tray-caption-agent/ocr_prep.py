@@ -19,11 +19,14 @@ import threading
 import time
 from pathlib import Path
 
-from ocr_text import OcrLine, review_flags, select_lyrics, select_rows
+from ocr_text import OcrLine, apply_korean_correction, review_flags, select_lyrics, select_rows
 from text_extractor import extract_lyrics
 
 log = logging.getLogger("tray-caption-agent.ocr")
 CACHE_MAX = 3000
+# OCR 파이프라인 판(ocr_text/ocr_engine 의 글자 필터·확인 로직)이 바뀌면 올린다.
+# 캐시 키에 들어가므로, 이전 판이 만들어 둔(환각 글자가 섞인) 결과는 자동으로 버려지고 다시 읽는다.
+PIPELINE_VERSION = "ocr-1.3"
 
 
 def need_ocr(mode: str, info: dict, shapes: list, ratio: float, text_min_pt: float) -> bool:
@@ -117,6 +120,9 @@ class OcrPrep:
         e = self._disk.get(cache_key)
         if not e:
             return None
+        if e.get("v") != PIPELINE_VERSION:            # 예전 파이프라인이 만든 결과 -> 버리고 다시 읽는다
+            self._disk.pop(cache_key, None)
+            return None
         return [OcrLine.from_json(v) for v in e["lines"]], e["w"], e["h"]
 
     # ---- 결과 접근 ----
@@ -139,6 +145,10 @@ class OcrPrep:
             return None
         lines, w, h = r
         text = self._local_text(lines, w, h)
+        # v1.2: 악보 OCR 은 띄어쓰기가 무너지기 쉬우므로 붙어 버린 줄만 한국어 교정기로 되살린다.
+        # AI 재인식 글자와 같은 PPT 사전 스냅이 더 믿을 만하므로 그보다 먼저 적용한다.
+        if self.cfg.get("ocr_use_corrector", True):
+            text = apply_korean_correction(text, only_sparse=True)
         ai = self._ai_text.get((key, idx))
         if ai and self.cfg.get("ai_enabled", True) and _norm(ai) != _norm(text):
             text = ai
@@ -223,7 +233,7 @@ class OcrPrep:
                 import hashlib
                 with open(png, "rb") as fh:
                     md5 = hashlib.md5(fh.read()).hexdigest()
-                hk = "h:" + md5 + "|" + getattr(self.engine, "name", "x")
+                hk = "h:" + md5 + "|" + getattr(self.engine, "name", "x") + "|" + PIPELINE_VERSION
                 hit = self.cached(hk)                         # 다른 PPT/다른 슬라이드라도 그림이 똑같으면 OCR 생략
                 if hit:
                     lines, w, h = hit
@@ -232,12 +242,14 @@ class OcrPrep:
                     from PIL import Image
                     with Image.open(png) as im:
                         w, h = im.size
-                    self._disk[hk] = {"lines": [l.to_json() for l in lines], "w": w, "h": h, "t": time.time()}
+                    self._disk[hk] = {"lines": [l.to_json() for l in lines], "w": w, "h": h, "t": time.time(),
+                                      "v": PIPELINE_VERSION}
                 dt = (time.perf_counter() - t0) * 1000
                 self.last_ms = dt
                 self.times = (self.times + [dt])[-50:]
                 self.put(key, idx, lines, w, h)
-                self._disk[ck] = {"lines": [l.to_json() for l in lines], "w": w, "h": h, "t": time.time()}
+                self._disk[ck] = {"lines": [l.to_json() for l in lines], "w": w, "h": h, "t": time.time(),
+                                  "v": PIPELINE_VERSION}
                 self._dirty = True
                 self.done += 1
                 log.info("OCR 완료 #%d (%.0fms, %d줄) -> %r", idx, dt, len(lines),
@@ -363,7 +375,8 @@ class DeckPrepper:
     def _cache_key(self, deck: dict, key: str, i: int) -> str:
         info = deck["info"].get(i) or {}
         eng = getattr(self.ocr.engine, "name", "x")
-        return f"{key}|{deck['mtime']}|{info.get('id', i)}|{self.cfg.get('ocr_export_width', 1280)}|{eng}"
+        return (f"{key}|{deck['mtime']}|{info.get('id', i)}|{self.cfg.get('ocr_export_width', 1280)}"
+                f"|{eng}|{PIPELINE_VERSION}")
 
     def _deck(self, d: dict) -> dict:
         deck = self.decks.get(d["key"])

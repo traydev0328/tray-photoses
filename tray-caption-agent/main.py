@@ -127,7 +127,7 @@ def ocr_selftest(image: str, out: str | None) -> int:
     res = {"ok": False}
     try:
         from ocr_engine import RapidOcrEngine, find_model
-        from ocr_text import select_lyrics
+        from ocr_text import apply_korean_correction, select_lyrics
         res["models"] = {k: str(find_model(k)) for k in ("det", "rec")}
         eng = RapidOcrEngine()
         t0 = time.perf_counter()
@@ -139,6 +139,8 @@ def ocr_selftest(image: str, out: str | None) -> int:
             res["ocr_ms"] = round((time.perf_counter() - t0) * 1000)
             res["lines"] = [l.to_json() for l in lines]
             res["text"] = select_lyrics(lines, max((l.y + l.h for l in lines), default=1080))
+            # 띄어쓰기가 무너진 줄을 한국어 교정기(ko_vocab.json 동봉 여부까지)로 되살리는지 확인
+            res["text_corrected"] = apply_korean_correction(res["text"], only_sparse=True)
         else:
             import numpy as np
             eng.recognize(np.full((360, 640, 3), 255, dtype=np.uint8))
