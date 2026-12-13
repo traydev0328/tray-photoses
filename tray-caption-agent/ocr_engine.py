@@ -630,6 +630,13 @@ def _row_text(row: list[OcrLine], gray) -> str:
     boundary = _split_boundary(clean or gaps, mw, h)
     text = entries[0][0]
     model_spaced = any(e[4] for e in entries)            # 모델이 공백을 하나라도 판단했는가
+    if not model_spaced:
+        # 모델이 줄을 통째로 붙여 읽었는데 빈틈이 고르게 넓다면 자간이 넓은 글꼴(찬양 PPT '내 가 누 려왔던')이다.
+        # 진짜 낱말 경계가 있으면 빈틈 폭이 크게 튀므로(최대/중간값 3배 이상) 그때만 띄어쓴다.
+        vals = sorted(g for g in (clean or gaps) if g >= 0)
+        q = float(vals[len(vals) // 4]) if vals else 0.0
+        if vals and vals[-1] < 2.2 * q:
+            boundary = float("inf")
     for i, (ch, _a, _b, owner, mspace) in enumerate(entries[1:], start=1):
         pch, _pa, _pb, powner, _ = entries[i - 1]
         gap = gaps[i - 1]
