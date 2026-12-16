@@ -26,8 +26,12 @@ def _guard(request: web.Request) -> None:
     hub = request.app["hub"]
     if not same_origin(request):
         raise web.HTTPForbidden(text="cross-origin request blocked")
-    if not hub.cfg.get("allow_remote_override") and not is_local(request):
-        raise web.HTTPForbidden(text="control is allowed from localhost only (설정에서 '원격 조작 허용'을 켜세요)")
+    if hub.cfg.get("allow_remote_override") or is_local(request):
+        return
+    mobile = request.app.get("mobile")           # QR 로 페어링한 모바일 리모컨은 토큰으로 통과
+    if mobile is not None and mobile.token_ok(request):
+        return
+    raise web.HTTPForbidden(text="control is allowed from localhost only (QR 페어링 또는 설정에서 '원격 조작 허용')")
 
 
 async def _body(request: web.Request) -> dict:
@@ -132,7 +136,16 @@ async def review_correct(request: web.Request) -> web.Response:
     h, text = b.get("hash"), b.get("text")
     if not isinstance(h, str) or len(h) > 16 or not isinstance(text, str) or not text.strip() or len(text) > 2000:
         raise web.HTTPBadRequest(text="hash and non-empty text required")
+    mobile = request.app.get("mobile")
+    original = ""
+    if mobile is not None:
+        for r in hub.deck_review():
+            if r["hash"] == h:
+                original = r["original"]
+                break
     hub.reviews.correct(h, text.strip())
+    if mobile is not None and original:
+        mobile.add_log(original, text.strip(), model="사람(검수)", source="human")
     await _refresh(hub)
     return web.json_response({"ok": True})
 

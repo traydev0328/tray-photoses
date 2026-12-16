@@ -79,7 +79,7 @@ def download_models(progress=lambda msg: None, dest: Path | None = None) -> None
 class RapidOcrEngine:
     """스레드 안전하지 않으므로 호출은 한 스레드(OCR 작업 스레드)에서만 한다."""
 
-    name = "rapidocr-ppocrv5-ko-v4"      # 파이프라인이 바뀌면 올린다 (OCR 캐시 키에 들어가 이전 결과를 자동으로 버린다)
+    name = "rapidocr-ppocrv5-ko-v5"      # 파이프라인이 바뀌면 올린다 (OCR 캐시 키에 들어가 이전 결과를 자동으로 버린다)
 
     def __init__(self, limit_side: int = 1280, threads: int = 0, fast_side: int = 0,
                  recover: bool = True, music_prep: bool = True, min_side: int = 0, confirm: bool = True):
@@ -132,13 +132,18 @@ class RapidOcrEngine:
         # (큰 이미지는 줄이고, ocr_min_side 를 켜면 아주 작은 이미지는 키운다)
         h, w = image.shape[:2]
         up = 1.0
-        if self.min_side and max(h, w) < self.min_side:
-            up = self.min_side / max(h, w)
+        # 작은 이미지는 글자 높이가 작아 오인식이 급증한다 → 최소 1280 으로 키워서 읽는다
+        min_side = self.min_side or 1280
+        # 아주 작은 조각(낱장 크롭·미리보기)은 키우면 획이 뭉개져 오히려 나빠진다 -> 슬라이드 크기만 키운다
+        # 방송 슬라이드처럼 작게 축소된 가로 화면만 키운다 (문서 스캔·세로 사진·낱장 크롭은 원본 유지)
+        if max(h, w) < 900 and w >= h * 1.25 and min(h, w) >= 300:
+            up = min(1.6, min_side / max(h, w))
         if up != 1.0:
             import cv2
             interp = cv2.INTER_AREA if up < 1.0 else cv2.INTER_CUBIC
             image = cv2.resize(image, (max(1, round(w * up)), max(1, round(h * up))), interpolation=interp)
             h, w = image.shape[:2]
+        image = self._normalize_contrast(image)
         lines = self._recognize_inner(image)
         if up != 1.0:                                             # 좌표를 원본 크기로 되돌린다
             for l in lines:
@@ -147,6 +152,24 @@ class RapidOcrEngine:
                 if l.chars:
                     l.chars = [(c, a / up, b / up) for c, a, b in l.chars]
         return lines
+
+    @staticmethod
+    def _normalize_contrast(image):
+        """대비가 낮은(투사·글레어·블러) 슬라이드의 획을 살린다. 이미 대비가 충분하면 손대지 않는다."""
+        try:
+            import cv2
+            import numpy as np
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            lo, hi = np.percentile(gray, [2, 98])
+            if hi - lo >= 105:                      # 대비 충분 → 원본 유지
+                return image
+            lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+            l, a, b = cv2.split(lab)
+            l2 = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8)).apply(l)
+            out = cv2.cvtColor(cv2.merge([l2, a, b]), cv2.COLOR_LAB2BGR)
+            return out
+        except Exception:                          # noqa: BLE001
+            return image
 
     def _recognize_inner(self, image):
         h, w = image.shape[:2]

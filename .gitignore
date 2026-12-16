@@ -28,3 +28,6 @@ openai_key.txt
 **/groq_key.txt
 **/openai_key.txt
 **/ai_correct_usage.json
+
+# 런타임 페어링 토큰(pair.json)은 커밋하지 않는다
+tray-caption-server/pair.json

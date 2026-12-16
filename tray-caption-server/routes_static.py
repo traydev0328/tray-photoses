@@ -4,7 +4,8 @@ from pathlib import Path
 
 from aiohttp import web
 
-PAGES = {"/overlay": "overlay.html", "/monitor": "monitor.html", "/settings": "settings.html", "/deck": "deck.html"}
+PAGES = {"/overlay": "overlay.html", "/monitor": "monitor.html", "/settings": "settings.html",
+         "/deck": "deck.html", "/remote": "remote.html"}
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "application/javascript", ".json": "application/json",
          ".svg": "image/svg+xml"}
 

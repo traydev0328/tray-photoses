@@ -26,7 +26,7 @@ log = logging.getLogger("tray-caption-agent.ocr")
 CACHE_MAX = 3000
 # OCR 파이프라인 판(ocr_text/ocr_engine 의 글자 필터·확인 로직)이 바뀌면 올린다.
 # 캐시 키에 들어가므로, 이전 판이 만들어 둔(환각 글자가 섞인) 결과는 자동으로 버려지고 다시 읽는다.
-PIPELINE_VERSION = "ocr-1.3"
+PIPELINE_VERSION = "ocr-1.4"
 
 
 def need_ocr(mode: str, info: dict, shapes: list, ratio: float, text_min_pt: float) -> bool:

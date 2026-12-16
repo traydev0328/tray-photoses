@@ -18,6 +18,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 import api
+import mobile_api
 from routes_static import setup_static
 from server_settings import app_dir, load_config, resource_dir
 from review import ReviewStore, text_hash
@@ -152,8 +153,24 @@ async def agent_ws(request: web.Request) -> web.WebSocketResponse:
                 hub.state.apply_slide_update(msg)
                 rv = msg.get("review") if isinstance(msg.get("review"), dict) else {}
                 hub.apply_review([str(x)[:40] for x in rv.get("flags", [])][:6] if isinstance(rv.get("flags"), list) else [])
+                bridge = request.app.get("mobile")
+                if bridge is not None:
+                    bridge.note_slide(msg)          # 원문(raw)·AI 정보가 실려 오면 교정 로그로 남긴다
                 log.info("slide_update #%s %r", msg.get("slide_index"), str(msg.get("current", ""))[:40])
                 await hub.broadcast()
+            elif kind == "ai_status":
+                bridge = request.app.get("mobile")
+                if bridge is not None:
+                    bridge.update_ai({k: v for k, v in msg.items() if k != "type"})
+            elif kind == "ai_log":
+                bridge = request.app.get("mobile")
+                if bridge is not None:
+                    items = msg.get("items") if isinstance(msg.get("items"), list) else [msg]
+                    for it in items[:10]:
+                        if isinstance(it, dict):
+                            bridge.add_log(str(it.get("original", "")), str(it.get("corrected", "")),
+                                           str(it.get("provider", "")), str(it.get("model", "")),
+                                           it.get("ms"), str(it.get("source", "ai")))
             elif kind == "deck":
                 slides = msg.get("slides")
                 if isinstance(slides, list) and len(slides) <= 2000:
@@ -328,6 +345,7 @@ def create_app(cfg: dict | None = None, style_path=None, config_file=None) -> we
     import deck_api
     deck_api.setup(app)
     api.setup_api(app)
+    mobile_api.setup(app)                      # 모바일 리모컨: QR 페어링·상세 상태·AI 대시보드
     setup_static(app, resource_dir() / "static")
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
