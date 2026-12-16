@@ -50,24 +50,38 @@ log = logging.getLogger("tray-caption-agent.correct")
 __all__ = ["AiCorrector", "CorrectorError", "ChatClient", "resolve_provider_key",
            "sanitize", "plausible", "local_correct", "mask", "PROVIDERS", "DEFAULT_MODELS"]
 
-PROVIDERS = ("auto", "groq", "gemini", "openai")
+PROVIDERS = ("auto", "hari", "groq", "gemini", "openai")
 
-DEFAULT_MODELS = {"groq": "llama-3.1-8b-instant",
+# HARI 무료 AI 라우터 (https://hari.ai-trak-tray.workers.dev) — 사용자의 무료 AI 체인을
+# 서버에서 돌려 교정문만 돌려준다. 앱에 기본으로 들어가는 '앱 키'는 비밀 키가 아니라
+# 공용 앱 식별자다(서버가 IP·하루 상한·글자 수로 남용을 막는다). 키를 바꾸려면
+# 워커 시크릿 CAPTION_APP_KEY 와 아래 값을 함께 바꾸고 새로 빌드하면 된다.
+HARI_BASE = "https://hari.ai-trak-tray.workers.dev/api/v1"
+HARI_APP_KEY = "cap_WHUEDH6ywI0MKs0GBdkAPVVxLd3EAgbF"
+HARI_MODEL_LABEL = "HARI 무료 체인"
+
+DEFAULT_MODELS = {"hari": "free-chain",
+                  "groq": "llama-3.1-8b-instant",
                   "gemini": "gemini-3.5-flash-lite",
                   "openai": "gpt-4o-mini"}
-DEFAULT_FALLBACKS = {"groq": ["openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
+DEFAULT_FALLBACKS = {"hari": [],
+                     "groq": ["openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
                      "gemini": ["gemini-3.1-flash-lite", "gemini-3.5-flash"],
                      "openai": []}
-DEFAULT_BASE = {"groq": "https://api.groq.com/openai/v1",
+DEFAULT_BASE = {"hari": HARI_BASE,
+                "groq": "https://api.groq.com/openai/v1",
                 "gemini": "https://generativelanguage.googleapis.com/v1beta",
                 "openai": "https://api.openai.com/v1"}
-ENV_KEYS = {"groq": ("TRAY_GROQ_KEY", "GROQ_API_KEY"),
+ENV_KEYS = {"hari": ("TRAY_HARI_KEY", "HARI_CAPTION_KEY"),
+            "groq": ("TRAY_GROQ_KEY", "GROQ_API_KEY"),
             "gemini": ("TRAY_GEMINI_KEY", "GEMINI_API_KEY"),
             "openai": ("TRAY_OPENAI_KEY", "OPENAI_API_KEY")}
-KEY_FILES = {"groq": ("groq_key.txt",),
+KEY_FILES = {"hari": ("hari_key.txt",),
+             "groq": ("groq_key.txt",),
              "gemini": ("gemini_key.txt", "ai_default.key"),
              "openai": ("openai_key.txt",)}
-PROVIDER_LABEL = {"groq": "Groq", "gemini": "Google Gemini", "openai": "OpenAI 호환", "": "없음"}
+PROVIDER_LABEL = {"hari": "HARI 무료 AI (라우터)", "groq": "Groq", "gemini": "Google Gemini",
+                  "openai": "OpenAI 호환", "": "없음"}
 
 MAX_TEXT = 600          # 이보다 긴 글자는 교정하지 않는다 (가사 한 장은 보통 200자 이하)
 MIN_HANGUL = 2
@@ -342,6 +356,67 @@ class ChatClient:
             raise CorrectorError("bad", "응답에 글자가 없음") from None
 
 
+class HariCaptionClient:
+    """HARI 무료 AI 라우터의 자막 교정 엔드포인트(POST /caption/correct) 호출.
+
+    HARI 워커가 자기 무료 체인(Workers AI·Groq·Gemini·Z.ai·Kilo·OVH·Pollinations)을
+    서버에서 돌려 **교정된 가사만** 돌려준다. 그래서 이 PC 에는 다른 API 키가 필요 없다.
+    요청에는 예산(x-budget-ms)을 실어 보내고, 워커는 그 안에서만 모델을 시도한다.
+    """
+
+    def __init__(self, key: str, timeout: float = 2.8, base_url: str = "", transport_factory=None):
+        self.key = key
+        self.timeout = timeout
+        self.base_url = (base_url or HARI_BASE).rstrip("/")
+        self._factory = transport_factory or (lambda url, t: _Transport(url, t))
+        self._transport = None
+        self.last_provider = ""
+        self.last_model = ""
+        self.served_cached = False
+
+    def _t(self):
+        if self._transport is None:
+            self._transport = self._factory(self.base_url, self.timeout)
+        return self._transport
+
+    def close(self) -> None:
+        if self._transport is not None:
+            self._transport.close()
+            self._transport = None
+
+    def correct(self, model: str, text: str) -> str:
+        if not self.key:
+            raise CorrectorError("auth", "앱 키 없음")
+        budget = int(max(600.0, min(4000.0, (self.timeout - 0.4) * 1000.0)))
+        body = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json", "x-hari-app-key": self.key,
+                   "x-budget-ms": str(budget)}
+        status, data = self._t().post("/caption/correct", body, headers)
+        if status in (401, 403):
+            raise CorrectorError("auth", f"HTTP {status} {_error_message(data)}")
+        if status == 429:
+            raise CorrectorError("quota", f"HTTP 429 {_error_message(data)}")
+        if status >= 500:
+            raise CorrectorError("busy", f"HTTP {status}")
+        if status != 200:
+            raise CorrectorError("bad", f"HTTP {status} {_error_message(data)}")
+        try:
+            d = json.loads(data)
+        except ValueError:
+            raise CorrectorError("bad", "응답이 JSON 이 아님") from None
+        if not isinstance(d, dict):
+            raise CorrectorError("bad", "응답 형식 오류")
+        if not d.get("ok"):
+            code = str(d.get("code") or "")
+            kind = {"unauthorized": "auth", "not_configured": "auth", "rate_limited": "quota",
+                    "caption_cap": "quota", "no_answer": "busy", "text_too_long": "bad"}.get(code, "bad")
+            raise CorrectorError(kind, f"{code or 'error'}: {str(d.get('error') or '')[:80]}")
+        self.last_provider = str(d.get("provider") or "")
+        self.last_model = str(d.get("model") or "")
+        self.served_cached = bool(d.get("cached"))
+        return str(d.get("text") or "")
+
+
 # ---------------------------------------------------------------------------
 # 키·프로바이더 결정
 # ---------------------------------------------------------------------------
@@ -352,15 +427,21 @@ def resolve_provider_key(cfg: dict, dirs: list[Path] | None = None) -> tuple[str
     ``ai_correct_provider`` 가 auto 면 키 모양(``gsk_``/``AIza``/``sk-``)과 찾은 위치로 정한다.
     """
     dirs = [Path(d) for d in (dirs or [])]
-    want = str((cfg or {}).get("ai_correct_provider") or "auto").lower()
+    cfgd = cfg or {}
+    want = str(cfgd.get("ai_correct_provider") or "auto").lower()
     if want not in PROVIDERS:
         want = "auto"
-    cfg_key = str((cfg or {}).get("ai_correct_api_key") or "").strip()
+    builtin = bool(cfgd.get("ai_correct_use_builtin", False))
+    cfg_key = str(cfgd.get("ai_correct_api_key") or "").strip()
     if cfg_key:
         prov = guess_provider(cfg_key) if want == "auto" else want
         return prov, cfg_key, "설정"
-    order = [want] if want != "auto" else ["groq", "gemini", "openai"]
+    order = [want] if want != "auto" else ["hari", "groq", "gemini", "openai"]
     for prov in order:
+        if prov == "hari":
+            v = str(cfgd.get("ai_correct_hari_key") or "").strip()
+            if v:
+                return "hari", v, "설정"
         for env in ENV_KEYS.get(prov, ()):
             v = os.environ.get(env, "").strip()
             if v:
@@ -373,6 +454,8 @@ def resolve_provider_key(cfg: dict, dirs: list[Path] | None = None) -> tuple[str
                     continue
                 if v:
                     return prov, v, fn
+        if prov == "hari" and builtin and HARI_APP_KEY:
+            return "hari", HARI_APP_KEY, "내장"     # 설치 직후 키 입력 없이 바로 동작
     return "", "", ""
 
 
@@ -446,6 +529,7 @@ class AiCorrector:
         self.calls = self.ok = self.rejected = self.hits = self.dropped = 0
         self.last_error = ""
         self.last_ms: float | None = None
+        self.last_route = ""          # 마지막으로 실제 답한 제공자/모델 (HARI 는 서버가 고른 것)
         self._thread = None
         if start:
             self._thread = threading.Thread(target=self._run, daemon=True, name="ai-correct")
@@ -540,7 +624,8 @@ class AiCorrector:
         prov, key, src = self.resolve()
         return {"enabled": self.enabled, "provider": prov or self.provider_want,
                 "provider_label": PROVIDER_LABEL.get(prov, prov or "없음"),
-                "model": self.model_for(prov or "groq") if prov else "",
+                # HARI 는 서버가 모델을 고르므로 앱의 모델 칸은 비워 둔다(최근 응답은 last_route 에)
+                "model": "" if prov in ("", "hari") else self.model_for(prov),
                 "has_key": bool(key), "key_source": src, "key_masked": mask(key),
                 "active": self.available(), "why_inactive": self.why_inactive(),
                 "used_today": self.usage.used(), "cap": self.cap,
@@ -548,6 +633,7 @@ class AiCorrector:
                 "calls": self.calls, "corrected": self.ok, "rejected": self.rejected,
                 "pending": len(self._inflight), "dropped": self.dropped,
                 "last_ms": None if self.last_ms is None else round(self.last_ms),
+                "last_route": self.last_route,
                 "last_error": self.last_error, "timeout": self.timeout,
                 "cache_ttl_min": round(self.ttl / 60.0)}
 
@@ -726,6 +812,9 @@ class AiCorrector:
                 pass
         if self._factory is not None:
             c = self._factory(provider, key)
+        elif provider == "hari":
+            base = str(self.cfg.get("ai_correct_hari_url") or self.cfg.get("ai_correct_base_url") or "")
+            c = HariCaptionClient(key, timeout=self.timeout, base_url=base)
         else:
             base = str(self.cfg.get("ai_correct_base_url") or "")
             c = ChatClient(provider, key, timeout=self.timeout, base_url=base)
@@ -763,6 +852,8 @@ class AiCorrector:
             self.usage.add()
             self.calls += 1
             self.last_ms, self.last_error = ms, ""
+            self.last_route = " · ".join(x for x in (getattr(client, "last_provider", ""),
+                                                    getattr(client, "last_model", "")) if x) or model
             out = sanitize(raw)
             if not plausible(out, text):
                 self.rejected += 1

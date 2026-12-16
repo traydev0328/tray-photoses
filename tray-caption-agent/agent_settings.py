@@ -47,10 +47,13 @@ DEFAULTS = {
     "ai_timeout": 12.0,
     "ai_api_key": "",                # 비어 있으면 TRAY_GEMINI_KEY / gemini_key.txt / 설치 파일 기본 키 순으로 찾음
     "ai_correct_enabled": True,      # v1.3: 모든 OCR 가사에 AI 띄어쓰기·맞춤법 교정 (키가 없으면 자동으로 오프라인 교정기)
-    "ai_correct_provider": "auto",   # auto | groq | gemini | openai(호환)
+    "ai_correct_provider": "hari",   # hari(HARI 무료 AI 라우터·기본, 키 입력 불필요) | auto | groq | gemini | openai
+    "ai_correct_use_builtin": True,  # 설치 파일에 들어 있는 HARI 앱 키 사용 (끄면 직접 키를 넣어야 함)
+    "ai_correct_hari_key": "",       # 비우면 내장 앱 키(권장). 다른 HARI 서버를 쓸 때만 입력
+    "ai_correct_hari_url": "",       # 비어 있으면 https://hari.ai-trak-tray.workers.dev/api/v1
     "ai_correct_model": "",          # 비어 있으면 프로바이더 기본 모델
-    "ai_correct_api_key": "",        # 비어 있으면 TRAY_GROQ_KEY / TRAY_GEMINI_KEY / groq_key.txt / gemini_key.txt / ai_default.key
-    "ai_correct_timeout": 2.0,        # 호출당 제한 시간(초). 넘으면 그대로 오프라인 교정기 결과로 방송
+    "ai_correct_api_key": "",        # 직접 쓸 때만: TRAY_GROQ_KEY / TRAY_GEMINI_KEY / groq_key.txt / gemini_key.txt / ai_default.key
+    "ai_correct_timeout": 2.8,       # 호출당 제한 시간(초). HARI 체인은 2.2초 예산 안에서 답한다
     "ai_correct_daily_cap": 400,      # 하루 최대 호출 수
     "ai_correct_cache_ttl_min": 360,  # 같은 가사 캐시 유지 시간(분) — 그 동안은 호출 0회
     "ai_correct_cache_size": 512,     # 메모리 캐시 항목 수 (LRU)
@@ -181,10 +184,27 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
             errs.append("ai_correct_enabled 는 true/false 여야 합니다")
     if "ai_correct_provider" in raw:
         p = raw["ai_correct_provider"]
-        if isinstance(p, str) and p in ("auto", "groq", "gemini", "openai"):
+        if isinstance(p, str) and p in ("hari", "auto", "groq", "gemini", "openai"):
             new["ai_correct_provider"] = p
         else:
-            errs.append("AI 교정 프로바이더는 auto / groq / gemini / openai 중 하나여야 합니다")
+            errs.append("AI 교정 프로바이더는 hari / auto / groq / gemini / openai 중 하나여야 합니다")
+    if "ai_correct_use_builtin" in raw:
+        if isinstance(raw["ai_correct_use_builtin"], bool):
+            new["ai_correct_use_builtin"] = raw["ai_correct_use_builtin"]
+        else:
+            errs.append("ai_correct_use_builtin 는 true/false 여야 합니다")
+    if "ai_correct_hari_key" in raw:
+        k = raw["ai_correct_hari_key"]
+        if isinstance(k, str) and len(k) <= 200 and not any(c.isspace() for c in k):
+            new["ai_correct_hari_key"] = k
+        else:
+            errs.append("HARI 앱 키는 공백 없이 200자 이하여야 합니다")
+    if "ai_correct_hari_url" in raw:
+        u = raw["ai_correct_hari_url"]
+        if isinstance(u, str) and len(u) <= 300 and (u == "" or (urlparse(u).scheme in ("http", "https") and bool(urlparse(u).hostname))):
+            new["ai_correct_hari_url"] = u
+        else:
+            errs.append("HARI 서버 주소는 http(s):// 로 시작해야 합니다")
     if "ai_correct_model" in raw:
         m = raw["ai_correct_model"]
         if isinstance(m, str) and (m == "" or re.fullmatch(r"[A-Za-z0-9._:/\-]{3,60}", m)):

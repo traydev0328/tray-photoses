@@ -72,6 +72,21 @@ class WsClient(threading.Thread):
         if self._loop and self.connected:
             asyncio.run_coroutine_threadsafe(self._send(self._deck), self._loop)
 
+    def send_ai(self, kind: str, data: dict) -> bool:
+        """AI 상태·로그를 서버로 보낸다(모바일 대시보드용). 연결이 없으면 조용히 False.
+
+        kind: 'ai_status' | 'ai_log'. 방송 경로를 막지 않도록 예외를 삼키고, 재연결 때 다시 보내지 않는다
+        (상태는 어차피 주기적으로 갱신된다).
+        """
+        if not (self._loop and self.connected):
+            return False
+        try:
+            payload = dict(data or {}, type=kind, timestamp=now_iso())
+            asyncio.run_coroutine_threadsafe(self._send(payload), self._loop)
+            return True
+        except Exception:                 # noqa: BLE001 - 진단용 부가 정보: 실패해도 방송에 영향 없음
+            return False
+
     def force_reconnect(self) -> None:
         if self._loop:
             self._fast_retry = True

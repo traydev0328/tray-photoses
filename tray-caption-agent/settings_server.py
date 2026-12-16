@@ -229,7 +229,7 @@ class SettingsServer:
                     self._json(srv.status())
                 elif path == "/api/config":
                     self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg
-                                           if k not in ("ai_api_key", "ai_correct_api_key")}})
+                                           if k not in ("ai_api_key", "ai_correct_api_key", "ai_correct_hari_key")}})
                 elif path == "/api/tailscale":
                     self._json(srv.ts_status())
                 elif path == "/api/hotkeys":
@@ -334,7 +334,8 @@ class SettingsServer:
                 elif path == "/api/correct" and self.command == "PUT":
                     keys = ("ai_correct_enabled", "ai_correct_provider", "ai_correct_model", "ai_correct_api_key",
                             "ai_correct_timeout", "ai_correct_daily_cap", "ai_correct_cache_ttl_min",
-                            "ai_correct_cache_size", "ai_correct_base_url")
+                            "ai_correct_cache_size", "ai_correct_base_url", "ai_correct_use_builtin",
+                            "ai_correct_hari_key", "ai_correct_hari_url")
                     raw = {k: body[k] for k in keys if k in body}
                     if raw.get("ai_correct_api_key") == "" and not body.get("clear_key"):
                         raw.pop("ai_correct_api_key")               # 빈 칸은 '기존 키 유지'

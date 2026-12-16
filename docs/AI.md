@@ -97,3 +97,47 @@ AI 가 문맥으로 띄어쓰기·맞춤법·글자 오인식을 바로잡습니
   127.0.0.1 가짜 HTTP 서버로 실제 요청·응답을 검증하며, 전체 `pytest` 199 passed / 1 skipped.
 - **실제 Groq/Gemini 호출은 미검증** — 이 작업 환경에 무료 API 키가 없어 응답 품질·지연은 사용자가 키를 넣고
   설정 화면의 '교정 시험'으로 확인해야 합니다. 실패하면 자동으로 오프라인 교정기로 방송되므로 방송에는 영향이 없습니다.
+
+---
+
+# HARI 무료 AI 라우터 연결 (v1.3 기본 백엔드)
+
+TRAY CAPTION v1.3 은 **설치 직후 키를 하나도 넣지 않아도** AI 교정이 동작합니다. 교정 요청은 HARI 무료 AI
+라우터(`https://hari.ai-trak-tray.workers.dev/api/v1/caption/correct`)로 가고, HARI 서버가 자기 무료 AI 체인을
+돌려 **교정된 가사 글자만** 돌려줍니다. 이 PC 에는 Gemini·Groq 키가 없어도 됩니다.
+
+## 흐름
+```
+[강단 PC TRAY CAPTION]  ──POST /api/v1/caption/correct {text}──▶  [HARI Worker]
+   x-hari-app-key: 내장 앱 키                                      │ ① Workers AI glm-4.7-flash (뉴런 풀)
+   x-budget-ms: 2400                                              │ ② Groq qwen3.8-27B (0.15~0.5초)
+        ◀── { text, provider, model, ms, cached } ───────────────│ ③ Gemini 3.5 Flash-Lite (500 RPD)
+                                                                    │ ④ Groq gpt-oss-120B → Workers AI qwen → Z.ai
+                                                                    │ ⑤ gemma-4-26b/31b(14,400 RPD, 사고 토큰) → Kilo → OVH → Pollinations
+                                                                    ▼
+                                                     실패하면 앱이 korean_corrector 로 즉시 백업
+```
+
+## 라우팅 순서 (2026-12-16 실측 기준)
+| 순위 | 제공자 · 모델 | 무료 사용량 | 실측 | 비고 |
+|---|---|---|---|---|
+| 1 | Workers AI `@cf/zai-org/glm-4.7-flash` | 뉴런 10,000/일(사실상 수만 회) | 0.85~1.0초 | 평소 주력 |
+| 2 | Groq `qwen/qwen3.8-27b` | 100 RPD(2026-12-14 축소) | 0.15~0.5초 | 가장 빠름 |
+| 3 | Gemini `gemini-3.5-flash-lite` | 500 RPD | 1.35초(짧은 줄)~3.5초(두 줄) | 품질 좋고 한도 넉넉, 긴 가사는 느림 |
+| 4 | Groq `openai/gpt-oss-120b` | 100 RPD | 2.1초(950토큰) | 품질 최상 |
+| 5 | Workers AI `@cf/qwen/qwen3.8-27b` | 뉴런 풀 | ~1초 | 경량 27B |
+| 6 | Z.ai `glm-4.7-flash` | 12 RPM·동시성 1 | 0.2~0.7초 | 겹치면 429 → 다음 |
+| 7~8 | Gemini `gemma-4-26b-a4b-it` / `gemma-4-31b` | 14,400 RPD | 12~17초 | 사고 토큰 → 꼬리(예산 남을 때만) |
+| 9~11 | Kilo → OVH → Pollinations | 시간당 200 / 2 RPM / 무제한 | 느림 | 학습 사용 가능 단계라 개인정보 패턴이 있으면 건너뜀 |
+
+- 요청 전체 예산은 기본 **2.2초**(앱 타임아웃 2.8초). 단계마다 `min(step.timeoutMs, 남은 예산 × 0.7)` 만 기다리고
+  다음 단계로 넘어갑니다. 250ms 미만이 남으면 더 시도하지 않고 로컬 결과로 방송합니다.
+- 같은 가사(HARI 쪽 D1 캐시 24시간 + 앱 메모리 캐시 6시간)는 **호출 0회**로 즉시 돌려줍니다. 같은 곡을 다시 부르는
+  예배에서 특히 효과가 큽니다.
+- HARI 쪽 남용 방지: 앱 키(`CAPTION_APP_KEY`) + IP 분당 40회·하루 1,200회 + 하루 전체 8,000회(`CAPTION_DAILY_CAP`)
+  + 가사 600자·12줄 제한. **가사 글자는 저장하지 않습니다.**
+
+## 직접 키를 쓰고 싶을 때
+설정 화면 → 이미지 가사(OCR) → AI 띄어쓰기·맞춤법 교정 → 프로바이더를 `Groq 직접 키` / `Google Gemini 직접 키` 로
+바꾸고 키를 넣으면 HARI 를 거치지 않고 그 API 를 직접 씁니다(무료 한도는 각자 계정 것). `ai_correct_use_builtin`
+을 끄면 내장 HARI 키를 쓰지 않습니다.

@@ -517,3 +517,117 @@ def test_ocrprep_ai_disabled_makes_no_calls(tmp_path):
     assert client.calls == []
     assert ocr.lyrics("deck", 1)
     ocr.stop()
+
+
+# ------------------------------------------------- HARI 무료 AI 라우터 (기본 백엔드)
+def _hari_reply(text="겸손히 내 마음 드립니다", provider="workers-ai", model="@cf/zai-org/glm-4.7-flash"):
+    return 200, {"ok": True, "text": text, "provider": provider, "model": model, "cached": False, "ms": 900}
+
+
+def test_hari_is_default_provider_with_builtin_key():
+    """설치 직후 아무 키도 넣지 않아도 HARI 라우터로 교정이 걸린다(내장 앱 키)."""
+    cfg = {"ai_correct_enabled": True, "ai_correct_use_builtin": True}
+    assert ac.resolve_provider_key(cfg, []) == ("hari", ac.HARI_APP_KEY, "내장")
+    corr = ac.AiCorrector(cfg, start=False)
+    st = corr.status()
+    assert st["provider"] == "hari" and st["has_key"] and st["key_source"] == "내장"
+    assert st["provider_label"].startswith("HARI")
+    assert ac.HARI_APP_KEY not in json.dumps(st, ensure_ascii=False)      # 상태에 키 원문 없음
+    assert st["why_inactive"] == ""
+
+
+def test_builtin_key_can_be_turned_off_and_own_key_wins(tmp_path, monkeypatch):
+    for env in ("TRAY_HARI_KEY", "HARI_CAPTION_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    assert ac.resolve_provider_key({"ai_correct_use_builtin": False}, []) == ("", "", "")
+    # 직접 넣은 HARI 앱 키가 내장 키보다 우선
+    assert ac.resolve_provider_key({"ai_correct_hari_key": "cap_mine_0001", "ai_correct_use_builtin": True}, []) == \
+        ("hari", "cap_mine_0001", "설정")
+    # 설정 화면에서 Groq 키를 넣으면 auto 는 키 모양으로 그 프로바이더를 고른다
+    assert ac.resolve_provider_key({"ai_correct_provider": "auto", "ai_correct_api_key": "gsk_OWNKEY123"}, [])[0] == "groq"
+
+
+def test_hari_request_shape_and_result(tmp_path):
+    with _FakeServer(lambda: _hari_reply()) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "hari",
+               "ai_correct_hari_key": "cap_TESTKEY123", "ai_correct_hari_url": srv.url + "/api/v1",
+               "ai_correct_timeout": 3.0}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        out = corr.correct_blocking("겸손히내마음드림니다", wait=3.0)
+        assert out == "겸손히 내 마음 드립니다"
+        r = srv.requests[0]
+        assert r["path"] == "/api/v1/caption/correct"
+        assert r["headers"].get("x-hari-app-key") == "cap_TESTKEY123"
+        assert 500 <= int(r["headers"].get("x-budget-ms") or 0) <= 4000
+        body = json.loads(r["body"])
+        assert body == {"text": "겸손히내마음드림니다"}                 # 가사 글자만 보낸다
+        st = corr.status()
+        assert st["corrected"] == 1 and st["last_route"].startswith("workers-ai")
+        assert "cap_TESTKEY123" not in json.dumps(st, ensure_ascii=False)
+        corr.stop()
+
+
+def test_hari_429_and_401_fall_back_to_local(tmp_path):
+    with _FakeServer(lambda: (429, {"ok": False, "code": "rate_limited", "error": "slow down"})) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "hari", "ai_correct_hari_key": "cap_T",
+               "ai_correct_hari_url": srv.url + "/api/v1", "ai_correct_timeout": 2.0}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        assert corr.correct_blocking("겸손히내마음드림니다", wait=2.0) == "겸손히 내 마음 드립니다"
+        assert corr.status()["corrected"] == 0
+        assert any(x in (corr.status()["last_error"] or "") for x in ("429", "quota"))
+        assert not corr.available()                     # 전 모델 한도 → 잠시 쉼
+        corr.stop()
+    with _FakeServer(lambda: (401, {"ok": False, "code": "unauthorized"})) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "hari", "ai_correct_hari_key": "cap_BAD",
+               "ai_correct_hari_url": srv.url + "/api/v1", "ai_correct_timeout": 2.0}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u2.json")
+        assert corr.correct_blocking("겸손히내마음드림니다", wait=2.0) == "겸손히 내 마음 드립니다"
+        assert "키" in corr.status()["why_inactive"]
+        corr.stop()
+
+
+def test_hari_implausible_answer_is_rejected(tmp_path):
+    with _FakeServer(lambda: _hari_reply(text="The Lord is my shepherd, I shall not want")) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "hari", "ai_correct_hari_key": "cap_T",
+               "ai_correct_hari_url": srv.url + "/api/v1", "ai_correct_timeout": 2.0}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        assert corr.correct_blocking("겸손히내마음드림니다", wait=2.0) == "겸손히 내 마음 드립니다"
+        assert corr.status()["rejected"] == 1 and corr.status()["corrected"] == 0
+        corr.stop()
+
+
+def test_hari_cache_hit_costs_zero_calls(tmp_path):
+    with _FakeServer(lambda: _hari_reply()) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "hari", "ai_correct_hari_key": "cap_T",
+               "ai_correct_hari_url": srv.url + "/api/v1", "ai_correct_timeout": 2.0}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        corr.correct_blocking("겸손히내마음드림니다", wait=2.0)
+        before = len(srv.requests)
+        assert corr.correct("겸손히내마음드림니다") == "겸손히 내 마음 드립니다"
+        assert len(srv.requests) == before
+        assert corr.status()["cache_hits"] >= 1
+        corr.stop()
+
+
+def test_ocrprep_uses_hari_by_default_without_user_key(tmp_path):
+    """설치 기본값(load_config 결과)에서 OcrPrep 이 HARI 라우터로 교정한다 — 사용자는 키를 넣지 않는다."""
+    from agent_settings import DEFAULTS
+    from ocr_prep import OcrPrep
+    cfg = dict(DEFAULTS, ocr_mode="auto", ocr_height_ratio=0.6, ocr_min_conf=0.5,
+               ocr_use_dict=False, ai_enabled=False)
+    assert cfg["ai_correct_provider"] == "hari" and cfg["ai_correct_use_builtin"] is True
+    with _FakeServer(lambda: _hari_reply()) as srv:
+        cfg["ai_correct_hari_url"] = srv.url + "/api/v1"
+        ready = []
+        ocr = OcrPrep(cfg, on_ready=lambda k, i: ready.append((k, i)),
+                      engine=FakeEngine("겸손히 내 마음 드림니다"), cache_path=tmp_path / "c.json")
+        png = tmp_path / "s1.png"
+        shutil.copy(SAMPLE, png)
+        ocr.submit("deck", 1, str(png), "ck1", 1)
+        assert wait(lambda: ocr.get("deck", 1) is not None)
+        assert ocr.lyrics("deck", 1)                       # 먼저 로컬 결과
+        assert wait(lambda: srv.requests, timeout=5.0)
+        assert wait(lambda: ("deck", 1) in ready[1:], timeout=5.0)
+        corr = ocr.corrector
+        assert corr is not None and corr.status()["provider"] == "hari"
+        ocr.stop()

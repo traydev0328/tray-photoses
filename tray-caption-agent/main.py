@@ -44,6 +44,7 @@ class AgentApp:
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
                                   on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
+        self._ai_sent = 0.0
         self.dict_path = app_dir() / "lyrics_dict.txt"
         try:
             if self.dict_path.exists():
@@ -65,9 +66,29 @@ class AgentApp:
             log.info("서버 주소 변경 -> 재연결")
 
     def _on_snapshot(self, snap: dict) -> None:
+        prev = self.last_snapshot or {}
         self.last_snapshot = snap
         log.info("slide #%s -> %r", snap["slide_index"], snap["current"][:30])
         self.ws.send_update(snap)
+        # 같은 슬라이드의 글자가 바뀌었으면(= AI 교정이 도착) 교정 전/후를 대시보드에 남긴다
+        if prev.get("slide_index") == snap.get("slide_index") and prev.get("current") != snap.get("current"):
+            self.ws.send_ai("ai_log", {"slide": snap.get("slide_index"),
+                                       "before": prev.get("current", ""), "after": snap.get("current", "")})
+        self._ai_report()
+
+    def _ai_report(self, force: bool = False) -> None:
+        """AI 교정 상태를 서버로 알린다(모바일 대시보드). 5초에 한 번만, 실패해도 방송은 그대로."""
+        try:
+            now = time.time()
+            if not force and now - getattr(self, "_ai_sent", 0.0) < 5.0:
+                return
+            self._ai_sent = now
+            st = self.corrector.status()
+            self.ws.send_ai("ai_status", {k: st.get(k) for k in (
+                "provider", "provider_label", "model", "active", "why_inactive", "used_today", "cap",
+                "cache_hits", "cache_size", "last_ms", "last_route", "last_error", "corrected", "rejected")})
+        except Exception:      # noqa: BLE001 - 진단용 정보: 실패해도 무시
+            pass
 
     def _on_deck(self, deck: dict) -> None:
         log.info("전체 가사 %d장 준비 완료 (%s)", len(deck["slides"]), deck["name"])

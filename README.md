@@ -41,6 +41,7 @@ python main.py
 **agent `config.json`**: `server_url`, `auth_token`, `font_size_ratio`(0.8), `poll_interval_sec`(0.2), `manual_overrides`(`{"12": "수동 가사"}` 또는 `{"찬양.pptx#12": "..."}`)
 **server `config.json`**: `port`(8765), `heartbeat_timeout_sec`(5), `auth_token`, `allow_remote_override`(기본 false: `/override/*` 는 방송 PC 본인만 호출 가능)
 **AI 교정 (v1.3)**: 모든 OCR 가사에 AI 띄어쓰기·맞춤법 교정을 적용합니다(`ai_correct_enabled`, 기본 켜짐).
+기본 백엔드는 **HARI 무료 AI 라우터**(`ai_correct_provider="hari"`, 내장 앱 키)라 **설치 직후 키 입력 없이** 동작합니다.
 무료 티어 API(Groq/Gemini/OpenAI 호환)를 쓰며, **키가 없거나 인터넷·한도·시간 초과 문제가 있으면 기존 오프라인 교정기(`korean_corrector`) 결과로 그대로 방송**합니다.
 같은 가사는 한 번만 호출하고 메모리 캐시(6시간·512개)로 즉시 돌려줍니다. 설정: 이미지 가사(OCR) 탭 → AI 띄어쓰기·맞춤법 교정 (`docs/AI.md`).
 
