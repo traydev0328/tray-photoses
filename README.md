@@ -40,6 +40,9 @@ python main.py
 ## 설정
 **agent `config.json`**: `server_url`, `auth_token`, `font_size_ratio`(0.8), `poll_interval_sec`(0.2), `manual_overrides`(`{"12": "수동 가사"}` 또는 `{"찬양.pptx#12": "..."}`)
 **server `config.json`**: `port`(8765), `heartbeat_timeout_sec`(5), `auth_token`, `allow_remote_override`(기본 false: `/override/*` 는 방송 PC 본인만 호출 가능)
+**AI 교정 (v1.3)**: 모든 OCR 가사에 AI 띄어쓰기·맞춤법 교정을 적용합니다(`ai_correct_enabled`, 기본 켜짐).
+무료 티어 API(Groq/Gemini/OpenAI 호환)를 쓰며, **키가 없거나 인터넷·한도·시간 초과 문제가 있으면 기존 오프라인 교정기(`korean_corrector`) 결과로 그대로 방송**합니다.
+같은 가사는 한 번만 호출하고 메모리 캐시(6시간·512개)로 즉시 돌려줍니다. 설정: 이미지 가사(OCR) 탭 → AI 띄어쓰기·맞춤법 교정 (`docs/AI.md`).
 
 ## 네트워크 (Tailscale)
 양쪽 PC 에 Tailscale 설치·같은 계정 로그인 → 방송 PC 에서 `tailscale ip -4` → agent 의 `server_url` 에 입력. 서버 설치 프로그램은 방화벽 규칙을 Tailscale 대역(100.64.0.0/10)과 로컬로만 허용합니다.
@@ -69,3 +72,4 @@ git tag v1.0.0 && git push origin v1.0.0     # Windows 에서 빌드 후 Release
 | **실제 PowerPoint COM 연동 (`ComBackend`)** | ⚠️ **미검증** — Linux 에서는 PowerPoint 가 없어 실행 불가. pywin32 문서 기준으로 작성했으므로 **Windows 실기 리허설 필수** |
 | 트레이 아이콘 동작, PyInstaller exe, Inno Setup 설치 파일 | ⚠️ **미검증** (Windows 전용). 아이콘 그림만 확인 |
 | 지연시간 수치 | 로컬 루프백 기준 1~2ms 측정. 실제 Tailscale 구간 수치는 현장 측정 필요 |
+| **AI 교정기 (v1.3)** | ✅ 자동 테스트 33개(캐시·백업·이상 응답 방어·프롬프트/요청·OcrPrep 연결) + 전체 199 passed / 1 skipped. ⚠️ **실제 Groq/Gemini 호출은 미검증** — 이 환경에 무료 API 키가 없습니다. 설정 화면 '교정 시험'으로 확인 |

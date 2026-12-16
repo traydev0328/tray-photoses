@@ -15,7 +15,7 @@ import tailscale_util
 from agent_settings import app_dir, resource_dir, save_config, validate_config
 
 log = logging.getLogger("tray-caption-agent.ui")
-VERSION = "1.0.0"
+VERSION = "1.3.0"
 
 
 def http_base(ws_url: str) -> str:
@@ -122,6 +122,28 @@ class SettingsServer:
         except Exception as e:      # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
 
+    def correct_test(self, text: str = "겸손히내마음드림니다\n구름사이로듣아난햇살") -> dict:
+        """AI 교정기를 실제로 한 번 불러 본다 (호출 1회). 키는 응답에 싣지 않는다."""
+        a = getattr(self.app, "corrector", None)
+        if a is None:
+            return {"ok": False, "error": "AI 교정기가 없습니다"}
+        if not a.enabled:
+            return {"ok": False, "error": "AI 교정이 꺼져 있습니다"}
+        prov, key, _src = a.resolve()
+        if not key:
+            return {"ok": False, "error": "API 키가 없습니다"}
+        a.reset_block()
+        before = (a.ok, a.rejected)
+        t0 = time.perf_counter()
+        a.clear_cache()
+        got = a.correct_blocking(text, wait=a.timeout + 2.0)
+        ms = round((time.perf_counter() - t0) * 1000)
+        used_ai = a.ok > before[0]
+        return {"ok": bool(used_ai), "text": got, "ms": ms,
+                "matched": "드립니다" in got and "돋아난" in got,
+                "error": "" if used_ai else (a.last_error or "응답 없음 — 키·한도·네트워크를 확인하세요"),
+                **a.status()}
+
     def ocr_status(self) -> dict:
         a = self.app
         ocr = getattr(a, "ocr", None)
@@ -206,7 +228,8 @@ class SettingsServer:
                 elif path == "/api/status":
                     self._json(srv.status())
                 elif path == "/api/config":
-                    self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg if k != "ai_api_key"}})
+                    self._json({"config": {k: srv.app.cfg.get(k) for k in srv.app.cfg
+                                           if k not in ("ai_api_key", "ai_correct_api_key")}})
                 elif path == "/api/tailscale":
                     self._json(srv.ts_status())
                 elif path == "/api/hotkeys":
@@ -216,6 +239,12 @@ class SettingsServer:
                     self._json(ai.status() if ai else {"enabled": False, "has_key": False, "active": False,
                                                        "why_inactive": "AI 기능 없음", "used_today": 0, "cap": 0,
                                                        "key_masked": "", "key_source": "", "model": ""})
+                elif path == "/api/correct":
+                    c = getattr(srv.app, "corrector", None)
+                    self._json(c.status() if c else {"enabled": False, "has_key": False, "active": False,
+                                                     "why_inactive": "AI 교정 기능 없음", "used_today": 0,
+                                                     "cap": 0, "key_masked": "", "key_source": "",
+                                                     "model": "", "provider": "", "provider_label": "없음"})
                 elif path == "/api/dict":
                     d = srv.app.ocr.dictionary
                     try:
@@ -302,6 +331,26 @@ class SettingsServer:
                     self._json({"ok": True, **a.ai.status()})
                 elif path == "/api/ai/test":
                     self._json(srv.ai_test())
+                elif path == "/api/correct" and self.command == "PUT":
+                    keys = ("ai_correct_enabled", "ai_correct_provider", "ai_correct_model", "ai_correct_api_key",
+                            "ai_correct_timeout", "ai_correct_daily_cap", "ai_correct_cache_ttl_min",
+                            "ai_correct_cache_size", "ai_correct_base_url")
+                    raw = {k: body[k] for k in keys if k in body}
+                    if raw.get("ai_correct_api_key") == "" and not body.get("clear_key"):
+                        raw.pop("ai_correct_api_key")               # 빈 칸은 '기존 키 유지'
+                    new, errs = validate_config(raw, a.cfg)
+                    if errs:
+                        return self._json({"ok": False, "errors": errs}, 400)
+                    try:
+                        save_config(new)
+                    except OSError as e:
+                        return self._json({"ok": False, "errors": [f"config.json 저장 실패: {e}"]}, 500)
+                    a.apply_config(new)
+                    c = getattr(a, "corrector", None)
+                    self._json({"ok": True, **(c.status() if c else {})})
+                elif path == "/api/correct/test":
+                    txt = body.get("text")
+                    self._json(srv.correct_test(txt) if isinstance(txt, str) and txt.strip() else srv.correct_test())
                 elif path == "/api/ocr/rerun":
                     ocr, prep = a.ocr, a.watcher.prepper
                     ocr._disk.clear(); ocr._dirty = True

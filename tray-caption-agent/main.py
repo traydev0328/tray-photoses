@@ -30,13 +30,17 @@ class AgentApp:
         from ocr_prep import OcrPrep
         # 이미지 가사 OCR: 엔진은 첫 작업 때 로드되므로 OCR 을 안 쓰면 비용이 없다
         from ai_recog import AiRecognizer
+        from ai_corrector import AiCorrector
         from agent_settings import resource_dir
         self.ai = AiRecognizer(cfg, usage_path=app_dir() / "ai_usage.json", key_dirs=[app_dir(), resource_dir()])
+        # v1.3: 모든 OCR 가사에 AI 띄어쓰기·맞춤법 교정 (키가 없거나 실패하면 오프라인 교정기로 자동 백업)
+        self.corrector = AiCorrector(cfg, dirs=[app_dir(), resource_dir()],
+                                    usage_path=app_dir() / "ai_correct_usage.json")
         self.ocr = OcrPrep(cfg, engine=RapidOcrEngine(limit_side=int(cfg.get("ocr_det_side", 1280)),
                                                       recover=bool(cfg.get("ocr_recover", True)),
                                                       music_prep=bool(cfg.get("ocr_music_prep", True)),
                                                       min_side=int(cfg.get("ocr_min_side", 0))),
-                           cache_path=app_dir() / "ocr_cache.json", ai=self.ai)
+                           cache_path=app_dir() / "ocr_cache.json", ai=self.ai, corrector=self.corrector)
         self.watcher = PptWatcher(backend_factory, cfg, self._on_snapshot, self._on_ppt_status, ocr=self.ocr,
                                   on_deck=self._on_deck)
         self.last_snapshot: dict | None = None
@@ -55,6 +59,7 @@ class AgentApp:
         self.cfg.update(new)
         self.ws.reconfigure(self.cfg["server_url"], self.cfg.get("auth_token", ""), self.cfg["heartbeat_sec"])
         self.ai.reset_block()                       # 키/모델을 고쳤다면 즉시 다시 시도
+        self.corrector.reset_block()                # AI 교정기도 키를 고쳤다면 바로 다시 시도
         self.watcher.reload_config()
         if old_url != (self.cfg["server_url"], self.cfg.get("auth_token", "")):
             log.info("서버 주소 변경 -> 재연결")
@@ -117,6 +122,7 @@ class AgentApp:
         self.hk.stop()
         self.watcher.stop()
         self.ocr.stop()
+        self.corrector.stop()
         self.ws.stop()
 
 
@@ -141,6 +147,14 @@ def ocr_selftest(image: str, out: str | None) -> int:
             res["text"] = select_lyrics(lines, max((l.y + l.h for l in lines), default=1080))
             # 띄어쓰기가 무너진 줄을 한국어 교정기(ko_vocab.json 동봉 여부까지)로 되살리는지 확인
             res["text_corrected"] = apply_korean_correction(res["text"], only_sparse=True)
+            # v1.3 AI 교정기 모듈/키 상태 (exe 안에서 import 되는지 확인, 네트워크는 부르지 않음)
+            try:
+                from ai_corrector import AiCorrector
+                c = AiCorrector(load_config(), start=False)
+                res["ai_correct"] = c.status()
+                c.stop()
+            except Exception as e:      # noqa: BLE001
+                res["ai_correct"] = {"error": f"{type(e).__name__}: {e}"}
         else:
             import numpy as np
             eng.recognize(np.full((360, 640, 3), 255, dtype=np.uint8))

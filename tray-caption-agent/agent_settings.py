@@ -46,6 +46,15 @@ DEFAULTS = {
     "ai_daily_cap": 180,             # 하루 최대 호출 수 (Google 무료 한도 500/일 중 여유를 남김)
     "ai_timeout": 12.0,
     "ai_api_key": "",                # 비어 있으면 TRAY_GEMINI_KEY / gemini_key.txt / 설치 파일 기본 키 순으로 찾음
+    "ai_correct_enabled": True,      # v1.3: 모든 OCR 가사에 AI 띄어쓰기·맞춤법 교정 (키가 없으면 자동으로 오프라인 교정기)
+    "ai_correct_provider": "auto",   # auto | groq | gemini | openai(호환)
+    "ai_correct_model": "",          # 비어 있으면 프로바이더 기본 모델
+    "ai_correct_api_key": "",        # 비어 있으면 TRAY_GROQ_KEY / TRAY_GEMINI_KEY / groq_key.txt / gemini_key.txt / ai_default.key
+    "ai_correct_timeout": 2.0,        # 호출당 제한 시간(초). 넘으면 그대로 오프라인 교정기 결과로 방송
+    "ai_correct_daily_cap": 400,      # 하루 최대 호출 수
+    "ai_correct_cache_ttl_min": 360,  # 같은 가사 캐시 유지 시간(분) — 그 동안은 호출 0회
+    "ai_correct_cache_size": 512,     # 메모리 캐시 항목 수 (LRU)
+    "ai_correct_base_url": "",        # openai 호환 엔드포인트 주소 (예: 다른 무료 API)
     "hotkeys_enabled": True,         # 전역 단축키 (설정 > 단축키). 같은 PC 에 서버가 있으면 서버가 처리
     "hotkeys": {"toggle_hide": "Ctrl+Alt+E", "toggle_freeze": "Ctrl+Alt+F", "approve": "Ctrl+Alt+A",
                 "prev": "Ctrl+Alt+Left", "next": "Ctrl+Alt+Right"},
@@ -164,6 +173,53 @@ def validate_config(raw: dict, current: dict) -> tuple[dict, list[str]]:
             new["ai_api_key"] = k
         else:
             errs.append("API 키는 공백 없이 200자 이하여야 합니다")
+    # ---- v1.3 AI 교정기 ----
+    if "ai_correct_enabled" in raw:
+        if isinstance(raw["ai_correct_enabled"], bool):
+            new["ai_correct_enabled"] = raw["ai_correct_enabled"]
+        else:
+            errs.append("ai_correct_enabled 는 true/false 여야 합니다")
+    if "ai_correct_provider" in raw:
+        p = raw["ai_correct_provider"]
+        if isinstance(p, str) and p in ("auto", "groq", "gemini", "openai"):
+            new["ai_correct_provider"] = p
+        else:
+            errs.append("AI 교정 프로바이더는 auto / groq / gemini / openai 중 하나여야 합니다")
+    if "ai_correct_model" in raw:
+        m = raw["ai_correct_model"]
+        if isinstance(m, str) and (m == "" or re.fullmatch(r"[A-Za-z0-9._:/\-]{3,60}", m)):
+            new["ai_correct_model"] = m
+        else:
+            errs.append("AI 교정 모델 이름이 올바르지 않습니다 (예: llama-3.1-8b-instant)")
+    if "ai_correct_api_key" in raw:
+        k = raw["ai_correct_api_key"]
+        if isinstance(k, str) and len(k) <= 200 and not any(c.isspace() for c in k):
+            new["ai_correct_api_key"] = k
+        else:
+            errs.append("AI 교정 API 키는 공백 없이 200자 이하여야 합니다")
+    num("ai_correct_timeout", 0.3, 15.0, "AI 교정 제한 시간")
+    if "ai_correct_daily_cap" in raw:
+        v = raw["ai_correct_daily_cap"]
+        if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 5000:
+            new["ai_correct_daily_cap"] = v
+        else:
+            errs.append("AI 교정 하루 상한은 0~5000 사이 정수여야 합니다")
+    num("ai_correct_cache_ttl_min", 1.0, 10080.0, "AI 교정 캐시 유지 시간")
+    if "ai_correct_cache_size" in raw:
+        v = raw["ai_correct_cache_size"]
+        if isinstance(v, int) and not isinstance(v, bool) and 16 <= v <= 20000:
+            new["ai_correct_cache_size"] = v
+        else:
+            errs.append("AI 교정 캐시 크기는 16~20000 사이 정수여야 합니다")
+    if "ai_correct_base_url" in raw:
+        u = raw["ai_correct_base_url"]
+        if isinstance(u, str) and len(u) <= 300:
+            if u == "" or (urlparse(u).scheme in ("http", "https") and bool(urlparse(u).hostname)):
+                new["ai_correct_base_url"] = u
+            else:
+                errs.append("AI 교정 서버 주소는 http(s):// 로 시작해야 합니다")
+        else:
+            errs.append("AI 교정 서버 주소가 너무 깁니다 (300자 이하)")
     if "ocr_mode" in raw:
         if raw["ocr_mode"] in ("auto", "always", "off"):
             new["ocr_mode"] = raw["ocr_mode"]

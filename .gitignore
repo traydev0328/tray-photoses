@@ -20,5 +20,11 @@ docs/TRAY_CAPTION_총정리본_small.pdf
 ai_default.key
 gemini_key.txt
 ai_usage.json
+ai_correct_usage.json
+groq_key.txt
+openai_key.txt
 **/ai_default.key
 **/gemini_key.txt
+**/groq_key.txt
+**/openai_key.txt
+**/ai_correct_usage.json

@@ -176,6 +176,22 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
     </div>
     <div class="row" style="margin-top:10px;gap:8px"><button class="b p" id="aiSave">저장</button><button class="b" id="aiTest">실제로 한 번 시험 (호출 1회)</button><span class="hint" id="aiMsg" style="margin:0"></span></div>
     <div class="hint" style="margin-top:8px">키는 이 PC 의 설정 파일에만 저장되며 화면·로그에는 표시되지 않습니다. 설치 폴더에 <code>gemini_key.txt</code> (키 한 줄)를 두면 자동으로 인식합니다.</div></div>
+  <div class="card"><h2>AI 띄어쓰기·맞춤법 교정 <span class="badge">v1.3</span><span style="flex:1"></span><button class="tgl" id="acOn"></button></h2>
+    <div class="hint" style="margin:0 0 10px">모든 가사(OCR 결과)의 띄어쓰기·맞춤법과 글자 오인식을 AI 로 다듬습니다. 띄어쓰기가 붙은 가사도, 어중간하게 끊긴 가사도 문맥으로 바로잡습니다.
+      같은 가사는 한 번만 호출하고 메모리 캐시로 즉시(0ms) 돌려주며, <b>키가 없거나 인터넷·한도·시간 초과 문제가 생기면 그대로 오프라인 교정기(korean_corrector) 결과로 방송</b>합니다. 방송은 AI 를 기다리지 않습니다.</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap"><span id="acState" class="pill"></span><span class="hint" id="acInfo" style="margin:0"></span></div>
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+      <select id="acProvider" style="width:180px"><option value="auto">자동 (키로 판단)</option><option value="groq">Groq (무료)</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI 호환</option></select>
+      <input type="password" id="acKey" placeholder="API 키 (비워 두면 기존 키 유지)" style="flex:1;min-width:220px" autocomplete="off">
+      <input type="text" id="acModel" placeholder="모델 (비우면 기본)" style="width:220px" spellcheck="false">
+    </div>
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+      <span class="hint" style="margin:0">제한 시간</span><input type="number" id="acTimeout" min="0.3" max="15" step="0.1" style="width:86px"><span class="hint" style="margin:0">초</span>
+      <span class="hint" style="margin:0 0 0 10px">하루 상한</span><input type="number" id="acCap" min="0" max="5000" style="width:90px"><span class="hint" style="margin:0">회</span>
+    </div>
+    <div class="row" style="margin-top:10px;gap:8px"><button class="b p" id="acSave">저장</button><button class="b" id="acTest">교정 시험 (호출 1회)</button><span class="hint" id="acMsg" style="margin:0"></span></div>
+    <div class="hint" style="margin-top:8px">키는 이 PC 의 설정 파일에만 저장되고 화면·로그에는 표시되지 않습니다. 설치 폴더에 <code>groq_key.txt</code>·<code>gemini_key.txt</code> (키 한 줄)를 두면 자동으로 인식합니다.
+      <b>켜져 있고 키가 있으면 가사 글자가 AI 서비스로 전송됩니다.</b> 무료 등급은 입력이 제품 개선에 쓰일 수 있습니다.</div></div>
 </section>
 
 <section class="tab" id="tab-hk">
@@ -424,6 +440,38 @@ $("aiTest").onclick = async () => {
 };
 setTimeout(loadAi, 700); setInterval(() => { if (!document.hidden) loadAi(); }, 5000);
 setTimeout(() => { loadDict(); $("oDict").classList.toggle("on", CFG.ocr_use_dict !== false); $("oCorr").classList.toggle("on", CFG.ocr_use_corrector !== false); }, 600);
+
+/* AI 교정 (v1.3) */
+async function loadCorrect() {
+  try {
+    const c = await api("/api/correct");
+    $("acOn").classList.toggle("on", !!c.enabled);
+    $("acState").textContent = c.active ? "● 작동 중" : "○ 대기 · " + (c.why_inactive || "조건 미충족");
+    $("acInfo").textContent = `${c.provider_label || "-"}${c.model ? " · " + c.model : ""} · 키: ${c.has_key ? c.key_masked + " (" + c.key_source + ")" : "없음"}`
+      + ` · 오늘 ${c.used_today}/${c.cap}회 · 캐시 ${c.cache_size}개/${c.cache_hits}회 적중 · 최근 ${c.last_ms ?? "-"}ms`
+      + (c.last_error ? " · 최근 오류: " + c.last_error : "");
+    if (document.activeElement !== $("acProvider")) $("acProvider").value = c.provider || "auto";
+    if (document.activeElement !== $("acModel")) $("acModel").value = c.model || "";
+    if (document.activeElement !== $("acTimeout")) $("acTimeout").value = c.timeout ?? 2;
+    if (document.activeElement !== $("acCap")) $("acCap").value = c.cap ?? 400;
+  } catch (e) {}
+}
+$("acOn").onclick = async () => { const on = !$("acOn").classList.contains("on"); try { await api("/api/correct", "PUT", { ai_correct_enabled: on }); toast(on ? "AI 교정 켬" : "AI 교정 끔"); } catch (e) { toast("저장 실패: " + e.message); } loadCorrect(); };
+$("acSave").onclick = async () => {
+  const b = { ai_correct_provider: $("acProvider").value, ai_correct_model: $("acModel").value.trim(),
+              ai_correct_timeout: parseFloat($("acTimeout").value), ai_correct_daily_cap: parseInt($("acCap").value, 10) };
+  if ($("acKey").value.trim()) b.ai_correct_api_key = $("acKey").value.trim();
+  try { await api("/api/correct", "PUT", b); $("acKey").value = ""; toast("AI 교정 설정을 저장했습니다"); } catch (e) { toast("저장 실패: " + e.message); }
+  loadCorrect();
+};
+$("acTest").onclick = async () => {
+  $("acMsg").textContent = "호출 중…";
+  try { const r = await api("/api/correct/test", "POST", {});
+    $("acMsg").textContent = r.ok ? `성공 (${r.ms}ms): "${(r.text || "").replace(/\n/g, " / ")}"` + (r.matched ? "" : " — 결과를 확인하세요") : "실패: " + r.error;
+  } catch (e) { $("acMsg").textContent = "실패: " + e.message; }
+  loadCorrect();
+};
+setTimeout(loadCorrect, 800); setInterval(() => { if (!document.hidden) loadCorrect(); }, 5000);
 
 /* ---------- 단축키 ---------- */
 const HK = { data: null, bind: {}, on: true, cap: null };

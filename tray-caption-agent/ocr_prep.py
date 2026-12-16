@@ -64,13 +64,22 @@ def _lower_priority() -> None:
 
 class OcrPrep:
     def __init__(self, cfg: dict, on_ready=lambda key, idx: None, engine=None, cache_path: Path | None = None,
-                 ai=None):
+                 ai=None, corrector=None):
         self.cfg = cfg
         self.ai = ai                                    # AiRecognizer | None (선택 기능)
         self._ai_text: dict[tuple[str, int], str] = {}
         self._aq: queue.Queue = queue.Queue()
         self._ai_pending: set[tuple[str, int]] = set()
         self.on_ready = on_ready
+        # v1.3: 모든 OCR 가사에 AI 띄어쓰기·맞춤법 교정 (키가 없거나 실패하면 korean_corrector 로 자동 백업)
+        if corrector is None and cfg.get("ai_correct_enabled", True):
+            from ai_corrector import AiCorrector
+            corrector = AiCorrector(cfg, dirs=[Path(__file__).resolve().parent],
+                                    usage_path=Path(__file__).resolve().parent / "ai_correct_usage.json",
+                                    on_done=lambda tag: self.on_ready(*tag))
+        self.corrector = corrector
+        if corrector is not None:
+            corrector.on_done = lambda tag: self.on_ready(*tag)
         self.engine = engine
         from lyric_dict import LyricDict
         self.dictionary = LyricDict(float(cfg.get("ocr_snap_ratio", 0.84)))      # 가사 사전(같은 PPT 글자 + 사용자 사전)
@@ -139,20 +148,35 @@ class OcrPrep:
 
     def lyrics(self, key: str, idx: int) -> str | None:
         """저장된 OCR 결과를 현재 설정(높이 비율/신뢰도)으로 가사 문자열로 변환. 아직 준비 안 됐으면 None.
-        AI 재인식 결과가 있으면 그 글자를 쓴다 (글자가 로컬 OCR 과 같으면 로컬의 잉크 간격 띄어쓰기를 유지)."""
+        AI 재인식 결과가 있으면 그 글자를 쓴다 (글자가 로컬 OCR 과 같으면 로컬의 잉크 간격 띄어쓰기를 유지).
+        v1.3: 그 글자에 AI 띄어쓰기·맞춤법 교정을 적용한다 — 캐시에 결과가 있으면 즉시, 없으면
+        로컬 교정기 결과로 먼저 내보내고 AI 결과가 도착하면 이 슬라이드를 다시 읽어 갱신한다."""
         r = self.get(key, idx)
         if r is None:
             return None
         lines, w, h = r
         text = self._local_text(lines, w, h)
-        # v1.2: 악보 OCR 은 띄어쓰기가 무너지기 쉬우므로 붙어 버린 줄만 한국어 교정기로 되살린다.
-        # AI 재인식 글자와 같은 PPT 사전 스냅이 더 믿을 만하므로 그보다 먼저 적용한다.
-        if self.cfg.get("ocr_use_corrector", True):
-            text = apply_korean_correction(text, only_sparse=True)
+        # AI 재인식(그림 다시 읽기) 글자는 글자 자체가 더 믿을 만하므로 교정보다 먼저 자리를 잡는다
         ai = self._ai_text.get((key, idx))
         if ai and self.cfg.get("ai_enabled", True) and _norm(ai) != _norm(text):
             text = ai
+        text = self.correct_text(text, (key, idx))
         return self.dictionary.snap(text) if self.cfg.get("ocr_use_dict", True) else text
+
+    def correct_text(self, text: str, tag=None) -> str:
+        """가사 문자열의 띄어쓰기·맞춤법을 다듬는다 (v1.3).
+
+        AI 교정기가 켜져 있으면 AI 를 우선 쓰고(같은 글자는 캐시로 호출 0회), 꺼져 있거나
+        키가 없으면 기존 한국어 교정기(korean_corrector)만 쓴다. 어느 쪽이든 예외는 없다.
+        """
+        if self.cfg.get("ocr_use_corrector", True):
+            local = apply_korean_correction(text, only_sparse=True)
+        else:
+            local = text
+        corr = self.corrector
+        if corr is None or not self.cfg.get("ai_correct_enabled", True):
+            return local
+        return corr.correct(text, tag=tag, local=local)
 
     def flags(self, key: str, idx: int) -> list[str] | None:
         """1단 자동 검수 의심 사유 (OCR 슬라이드만). 아직 준비 안 됐으면 None.
@@ -337,6 +361,11 @@ class OcrPrep:
 
     def stop(self) -> None:
         self._halt.set()
+        if self.corrector is not None:
+            try:
+                self.corrector.stop()
+            except Exception:      # noqa: BLE001
+                pass
         self._save_disk()
 
     def status(self) -> dict:
@@ -344,7 +373,8 @@ class OcrPrep:
         return {"state": self.state, "message": self.message, "done": self.done, "failed": self.failed,
                 "queued": len(self._queued), "avg_ms": None if avg is None else round(avg),
                 "engine": getattr(self.engine, "name", None),
-                "ai_done": len(self._ai_text), "ai_queued": len(self._ai_pending)}
+                "ai_done": len(self._ai_text), "ai_queued": len(self._ai_pending),
+                "correct": self.corrector.status() if self.corrector is not None else None}
 
 
 class DeckPrepper:

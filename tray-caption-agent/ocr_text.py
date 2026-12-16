@@ -12,6 +12,11 @@ v1.2 추가
   - prune_row_junk: 같은 줄에 섞여 들어온 음표 머리·기둥(작은 1글자 상자)을 걸러낸다.
   - apply_korean_correction / select_lyrics(correct=True): 최종 가사 문자열을 한국어 교정기
     (korean_corrector)로 다듬는 연결점. 기본값은 꺼져 있어 순수 OCR 결과 선택 동작은 그대로다.
+
+v1.3 추가 (ocr_prep 쪽 연결)
+  - OcrPrep.correct_text(): 모든 OCR 가사에 AI 교정기(ai_corrector)를 적용한다. AI 결과가
+    캐시에 있으면 즉시, 없으면 한국어 교정기 결과로 먼저 내보내고 AI 결과가 오면 그 슬라이드를
+    다시 읽어 갱긴다 (음악처럼 반복되는 가사는 호출 0회).
 """
 from __future__ import annotations
 
