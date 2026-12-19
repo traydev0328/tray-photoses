@@ -47,54 +47,71 @@ from urllib.parse import urlparse
 
 log = logging.getLogger("tray-caption-agent.correct")
 
-__all__ = ["AiCorrector", "CorrectorError", "ChatClient", "resolve_provider_key",
-           "sanitize", "plausible", "local_correct", "mask", "PROVIDERS", "DEFAULT_MODELS"]
+__all__ = ["AiCorrector", "CorrectorError", "ChatClient", "TrayRouterClient", "HariCaptionClient",
+           "resolve_provider_key", "sanitize", "plausible", "preserve_source_chars", "local_correct",
+           "mask", "PROVIDERS", "DEFAULT_MODELS"]
 
-PROVIDERS = ("auto", "hari", "groq", "gemini", "openai")
+PROVIDERS = ("auto", "tray", "hari", "groq", "gemini", "openai")
 
-# HARI 무료 AI 라우터 (https://hari.ai-trak-tray.workers.dev) — 사용자의 무료 AI 체인을
-# 서버에서 돌려 교정문만 돌려준다. 앱에 기본으로 들어가는 '앱 키'는 비밀 키가 아니라
-# 공용 앱 식별자다(서버가 IP·하루 상한·글자 수로 남용을 막는다). 키를 바꾸려면
-# 워커 시크릿 CAPTION_APP_KEY 와 아래 값을 함께 바꾸고 새로 빌드하면 된다.
+# TRAY Router (https://tray-router.ai-trak-tray.workers.dev) — 무료 AI 모델 통합 라우터.
+# 1순위 교정 백엔드이며 기본 모델은 최고 성능 체인 'tray-hard' 다.
+# API 키(TRAY_ROUTER_API_KEY)는 소스에 넣지 않는다 — 환경변수 / 설치 폴더의
+# tray_router_key.txt / 설정 화면(ai_correct_api_key·ai_correct_tray_key) 중 하나로 주입한다.
+TRAY_BASE = "https://tray-router.ai-trak-tray.workers.dev/v1"
+TRAY_MODEL = "tray-hard"
+TRAY_MODEL_LABEL = "TRAY Router 최고 성능 체인"
+
+# HARI 무료 AI 라우터 (https://hari.ai-trak-tray.workers.dev) — TRAY Router 가 실패할 때
+# 2순위 폴백. 앱에 기본으로 들어가는 '앱 키'는 비밀 키가 아니라 공용 앱 식별자다(서버가
+# IP·하루 상한·글자 수로 남용을 막는다).
 HARI_BASE = "https://hari.ai-trak-tray.workers.dev/api/v1"
 HARI_APP_KEY = "cap_WHUEDH6ywI0MKs0GBdkAPVVxLd3EAgbF"
 HARI_MODEL_LABEL = "HARI 무료 체인"
 
-DEFAULT_MODELS = {"hari": "free-chain",
+DEFAULT_MODELS = {"tray": TRAY_MODEL,
+                  "hari": "free-chain",
                   "groq": "llama-3.1-8b-instant",
                   "gemini": "gemini-3.5-flash-lite",
                   "openai": "gpt-4o-mini"}
-DEFAULT_FALLBACKS = {"hari": [],
+DEFAULT_FALLBACKS = {"tray": [],
+                     "hari": [],
                      "groq": ["openai/gpt-oss-20b", "llama-3.3-70b-versatile"],
                      "gemini": ["gemini-3.1-flash-lite", "gemini-3.5-flash"],
                      "openai": []}
-DEFAULT_BASE = {"hari": HARI_BASE,
+DEFAULT_BASE = {"tray": TRAY_BASE,
+                "hari": HARI_BASE,
                 "groq": "https://api.groq.com/openai/v1",
                 "gemini": "https://generativelanguage.googleapis.com/v1beta",
                 "openai": "https://api.openai.com/v1"}
-ENV_KEYS = {"hari": ("TRAY_HARI_KEY", "HARI_CAPTION_KEY"),
+ENV_KEYS = {"tray": ("TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY"),
+            "hari": ("TRAY_HARI_KEY", "HARI_CAPTION_KEY"),
             "groq": ("TRAY_GROQ_KEY", "GROQ_API_KEY"),
             "gemini": ("TRAY_GEMINI_KEY", "GEMINI_API_KEY"),
             "openai": ("TRAY_OPENAI_KEY", "OPENAI_API_KEY")}
-KEY_FILES = {"hari": ("hari_key.txt",),
+KEY_FILES = {"tray": ("tray_router_key.txt",),
+             "hari": ("hari_key.txt",),
              "groq": ("groq_key.txt",),
              "gemini": ("gemini_key.txt", "ai_default.key"),
              "openai": ("openai_key.txt",)}
-PROVIDER_LABEL = {"hari": "HARI 무료 AI (라우터)", "groq": "Groq", "gemini": "Google Gemini",
-                  "openai": "OpenAI 호환", "": "없음"}
+PROVIDER_LABEL = {"tray": "TRAY Router", "hari": "HARI 무료 AI (라우터)", "groq": "Groq",
+                  "gemini": "Google Gemini", "openai": "OpenAI 호환", "": "없음"}
 
 MAX_TEXT = 600          # 이보다 긴 글자는 교정하지 않는다 (가사 한 장은 보통 200자 이하)
 MIN_HANGUL = 2
 FAIL_TTL = 120.0        # 실패한 글자는 2분간 다시 호출하지 않는다
+DEFAULT_TIMEOUT = 50.0  # tray-hard(TRAY Router 요청 예산 45초) + 여유 5초
+MAX_TIMEOUT = 120.0
+HARI_TIMEOUT_CAP = 8.0  # HARI 폴백은 자기 예산(최대 4초) 안에 답한다
 
 SYSTEM_PROMPT = (
     "너는 한국어 예배 찬양 가사의 교정기다. 입력은 악보 슬라이드를 글자 인식(OCR)한 결과라서\n"
     "① 노래 박자에 맞춰 띄어쓰기가 붙거나 끊겼고 ② 모음·받침이 비슷한 다른 글자로 잘못 읽힌 곳이 있다.\n"
-    "다음 규칙만 지켜 교정한다.\n"
-    "1. 한국어 띄어쓰기와 맞춤법만 고친다.\n"
-    "2. 글자 인식 오류(모음/받침이 깨진 글자)만 바로잡는다. 예: 드림니다→드립니다, 듣아난→돋아난\n"
-    "3. 낱말을 새로 넣거나 빼지 않는다. 뜻·표현·문체를 바꾸지 않는다. 줄을 합치거나 나누지 않는다.\n"
-    "4. 줄 수와 줄 순서를 그대로 유지한다.\n"
+    "가장 중요한 원칙: 원문의 글자는 그대로 둔다. 띄어쓰기(공백)만 고친다.\n"
+    "1. 원문의 한글·영문·숫자를 더하거나 빼거나 다른 글자로 바꾸지 않는다. 글자 순서와 개수를 그대로 유지한다.\n"
+    "2. 각 줄을 합치거나 나누지 않는다. 줄 수와 줄 순서를 그대로 유지한다.\n"
+    "3. 한국어 띄어쓰기와 맞춤법(조사·어미 결합)만 고친다. 낱말을 새로 넣거나 뜻·표현·문체를 바꾸지 않는다.\n"
+    "4. 예외: 모음·받침이 비슷해 잘못 읽힌 것이 아주 명백한 글자만 그 글자 하나를 고친다."
+    " 예) 드림니다→드립니다, 듣아난→돋아난. 한 줄에 한 글자까지, 확실할 때만이다.\n"
     "5. 설명·인사·번호·따옴표·코드블록 없이 교정된 가사 글자만 출력한다.\n"
     "6. 확실하지 않은 곳은 원문 그대로 둔다. 원문에 없는 내용을 지어내지 않는다.\n"
     "\n"
@@ -102,10 +119,12 @@ SYSTEM_PROMPT = (
     "입력: 겸손히내마음드림니다\n"
     "출력: 겸손히 내 마음 드립니다\n"
     "입력: 구름사이로듣아난햇살\n"
-    "출력: 구름 사이로 돋아난 햇살"
+    "출력: 구름 사이로 돋아난 햇살\n"
+    "입력: 주님의사랑이나를감싸네\n"
+    "출력: 주님의 사랑이 나를 감싸네"
 )
 
-USER_TEMPLATE = "다음 가사를 교정하세요. 교정된 가사만 출력합니다.\n<<<\n{text}\n>>>"
+USER_TEMPLATE = "다음 가사를 교정하세요. 원문 글자는 그대로 두고 띄어쓰기만 고칩니다. 교정된 가사만 출력합니다.\n<<<\n{text}\n>>>"
 
 
 def mask(key: str) -> str:
@@ -211,6 +230,120 @@ def plausible(ai: str, src: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# 원문 글자 보호 가드 (v1.5)
+#   AI 는 띄어쓰기는 잘 고치지만 가끔 원문 글자를 임의로 바꿔 글자 정확도를 떨어뜨린다.
+#   그래서 AI 결과에서 "공백 경계"만 받아오고 글자는 원문 그대로 보존한다.
+#   모음·받침이 비슷한 글자로 잘못 읽힌 것이 아주 명백한 자모 혼동(드림니다→드립니다)만
+#   줄마다 한 글자씩, 고립된 경우에만 제한적으로 허용한다.
+# ---------------------------------------------------------------------------
+_G_CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_G_JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+_G_JONG = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+_OCR_CONFUSE = (
+    {frozenset(p) for p in ("ㄱㅋ", "ㄷㅌ", "ㅂㅍ", "ㅅㅈ", "ㅁㅂ", "ㄴㄹ", "ㅇㅎ", "ㄱㄴ", "ㅁㄴ")},
+    {frozenset(p) for p in ("ㅡㅗ", "ㅓㅏ", "ㅕㅑ", "ㅜㅗ", "ㅣㅓ", "ㅐㅔ", "ㅒㅖ", "ㅗㅛ", "ㅜㅠ")},
+    {frozenset(p) for p in ("ㅁㅂ", "ㄴㄹ", "ㄱㄴ", "ㅇㄴ", "ㄱㅇ", "ㄷㅅ", "ㅅㅈ", "ㅂㅍ", "ㄹㅁ", "ㅁㅇ")},
+)
+
+
+def _hangul_parts(ch: str):
+    o = ord(ch) - 0xAC00
+    if not (0 <= o < 11172):
+        return None
+    return _G_CHO[o // 588], _G_JUNG[(o % 588) // 28], _G_JONG[o % 28]
+
+
+def _ocr_confusable(a: str, b: str) -> bool:
+    """a→b 가 자모 하나만 비슷한 짝으로 바뀐 OCR 혼동인가 (받침 유무 변화는 불허)."""
+    if a == b:
+        return False
+    pa, pb = _hangul_parts(a), _hangul_parts(b)
+    if not pa or not pb:
+        return False
+    diff = [(x, y) for x, y in zip(pa, pb) if x != y]
+    if len(diff) != 1:
+        return False
+    x, y = diff[0]
+    if x == " " or y == " ":
+        return False
+    return any(frozenset((x, y)) == g for g in _OCR_CONFUSE[0] | _OCR_CONFUSE[1] | _OCR_CONFUSE[2])
+
+
+def _guard_line(ai: str, src: str) -> str:
+    """한 줄: 원문 글자를 보존하고 AI 의 띄어쓰기 경계를 원문 글자 위에 그대로 옮긴다."""
+    def pairs(t: str):
+        chars, gaps, gap = [], [], ""
+        for ch in t:
+            if ch.isspace():
+                gap = " "
+                continue
+            chars.append(ch)
+            gaps.append(gap)
+            gap = ""
+        return chars, gaps
+
+    S, s_gaps = pairs(src)
+    A, a_gaps = pairs(ai)
+    if not S or not A:
+        return (src or "").strip()
+    sm = SequenceMatcher(None, S, A, autojunk=False)
+    # aligned: [글자, 대응 AI index(없으면 None), 허용 후보 AI 글자(없으면 None), 원문 index]
+    aligned: list[list] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                aligned.append([S[i1 + k], j1 + k, None, i1 + k])
+        elif tag == "replace" and (i2 - i1) == (j2 - j1):
+            for k in range(i2 - i1):
+                si, aj = i1 + k, j1 + k
+                cand = A[aj] if _ocr_confusable(S[si], A[aj]) else None
+                aligned.append([S[si], aj, cand, si])
+        else:                                  # 길이가 다른 치환·삭제·삽입 → 원문 글자를 그대로 둔다
+            if tag in ("replace", "delete"):
+                for k in range(i2 - i1):
+                    aligned.append([S[i1 + k], None, None, i1 + k])
+            # insert(AI 가 새로 낀 글자)는 버린다
+    # 명백한 자모 혼동만, 줄마다 limit 개까지, 이웃과 붙지 않은 것만 채택
+    limit = max(1, len(aligned) // 60)
+    used = 0
+    for idx, item in enumerate(aligned):
+        if item[2] is None or used >= limit:
+            continue
+        if (idx > 0 and aligned[idx - 1][2] is not None) or \
+           (idx + 1 < len(aligned) and aligned[idx + 1][2] is not None):
+            continue
+        item[0] = item[2]
+        item[2] = None
+        used += 1
+    out: list[str] = []
+    for idx, (ch, aj, _cand, si) in enumerate(aligned):
+        gap = a_gaps[aj] if aj is not None else s_gaps[si]
+        if idx == 0:
+            gap = ""
+        out.append(gap + ch)
+    text = re.sub(r"[ \t]+", " ", "".join(out)).strip()
+    return text
+
+
+def preserve_source_chars(ai: str, src: str) -> str:
+    """AI 교정 결과에서 원문 글자를 지키고 띄어쓰기만 받아들인다 (원문 글자 보호 가드).
+
+    - 공백을 뺀 글자열은 원문과 같아야 한다 → 다르면 원문 글자로 되돌리고 AI 의 공백 경계만 옮긴다.
+    - 자모가 한 개만 다르고 서로 비슷한 OCR 혼동(ㅁ/ㅂ 받침, ㅡ/ㅗ 모음 등)만 제한적으로 허용.
+    - AI 가 글자를 더하거나 빼거나 줄을 바꿨으면 원문 기준으로 되돌린다.
+    """
+    if not ai or not src:
+        return (src or ai or "").strip()
+    src_lines = [ln for ln in src.splitlines() if ln.strip()]
+    ai_lines = [ln for ln in ai.splitlines() if ln.strip()]
+    if not src_lines:
+        return src.strip()
+    if len(ai_lines) != len(src_lines):
+        return "\n".join(ln.strip() for ln in src_lines)
+    return "\n".join(_guard_line(a, s) for a, s in zip(ai_lines, src_lines))
+
+
+# ---------------------------------------------------------------------------
 # HTTP 클라이언트 (표준 라이브러리, keep-alive)
 # ---------------------------------------------------------------------------
 class CorrectorError(Exception):
@@ -239,7 +372,7 @@ class _Transport:
         url = self.prefix + path
         with self._lock:
             last: Exception | None = None
-            for _attempt in (0, 1):           # 끊긴 keep-alive 연결이면 한 번만 다시 연결
+            for attempt in (0, 1):           # 끊긴 keep-alive 연결이면 한 번만 다시 연결 (시간 초과는 재시도 안 함)
                 try:
                     if self._conn is None:
                         self._conn = cls(self.host, self.port, timeout=self.timeout)
@@ -254,6 +387,8 @@ class _Transport:
                     except Exception:         # noqa: BLE001
                         pass
                     self._conn = None
+                    if isinstance(e, TimeoutError) or "timed out" in str(e).lower():
+                        break
             raise CorrectorError("net", type(last).__name__ if last else "network")
 
     def close(self) -> None:
@@ -356,6 +491,60 @@ class ChatClient:
             raise CorrectorError("bad", "응답에 글자가 없음") from None
 
 
+class TrayRouterClient(ChatClient):
+    """TRAY Router OpenAI 호환 /chat/completions 호출 (1순위 교정 백엔드).
+
+    인증은 Authorization: Bearer <TRAY_ROUTER_API_KEY>. 응답 본문의 x_tray 메타데이터에서
+    실제로 답한 제공자·모델·지연을 읽어 상태 표시(last_provider/last_model/last_ms)에 남긴다.
+    라우터 자체 예산은 45초(tray-hard 전체 체인)라 시간 초과는 호출 제한 시간(self.timeout)에 맡긴다.
+    """
+
+    def __init__(self, key: str, timeout: float = DEFAULT_TIMEOUT, base_url: str = "",
+                 transport_factory=None):
+        super().__init__("tray", key, timeout=timeout, base_url=base_url or TRAY_BASE,
+                         transport_factory=transport_factory)
+        self.last_provider = ""
+        self.last_model = ""
+        self.served_cached = False
+        self.last_ms = None
+
+    def correct(self, model: str, text: str) -> str:
+        if not self.key:
+            raise CorrectorError("auth", "라우터 키 없음")
+        body = json.dumps({
+            "model": model or TRAY_MODEL,
+            "temperature": 0,
+            "max_tokens": 400,
+            "stream": False,
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                         {"role": "user", "content": USER_TEMPLATE.format(text=text)}],
+        }, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"}
+        status, data = self._t().post("/chat/completions", body, headers)
+        if status in (401, 403):
+            raise CorrectorError("auth", f"HTTP {status} {_error_message(data)}")
+        if status == 429:
+            raise CorrectorError("quota", f"HTTP 429 {_error_message(data)}")
+        if status in (500, 502, 503, 504):
+            raise CorrectorError("busy", f"HTTP {status} {_error_message(data)}")
+        if status != 200:
+            raise CorrectorError("bad", f"HTTP {status} {_error_message(data)}")
+        try:
+            d = json.loads(data)
+            msg = d["choices"][0]["message"]
+            content = msg.get("content")
+            if isinstance(content, list):
+                content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise CorrectorError("bad", "응답에 글자가 없음") from None
+        meta = d.get("x_tray") if isinstance(d.get("x_tray"), dict) else {}
+        self.last_provider = str(meta.get("provider") or "")
+        self.last_model = str(meta.get("model") or "")
+        self.last_ms = meta.get("ms")
+        self.served_cached = bool(meta.get("cached"))
+        return str(content or "")
+
+
 class HariCaptionClient:
     """HARI 무료 AI 라우터의 자막 교정 엔드포인트(POST /caption/correct) 호출.
 
@@ -420,24 +609,52 @@ class HariCaptionClient:
 # ---------------------------------------------------------------------------
 # 키·프로바이더 결정
 # ---------------------------------------------------------------------------
+def _hari_key_from(cfg: dict, dirs: list[Path]) -> tuple[str, str] | None:
+    """HARI 앱 키/환경변수/파일/내장 키 중 있는 것 (2순위 폴백용)."""
+    cfgd = cfg or {}
+    v = str(cfgd.get("ai_correct_hari_key") or "").strip()
+    if v:
+        return v, "설정"
+    for env in ENV_KEYS.get("hari", ()):
+        v = os.environ.get(env, "").strip()
+        if v:
+            return v, "환경변수"
+    for d in dirs:
+        for fn in KEY_FILES.get("hari", ()):
+            try:
+                v = (Path(d) / fn).read_text(encoding="utf-8").strip().splitlines()[0].strip()
+            except (OSError, IndexError):
+                continue
+            if v:
+                return v, fn
+    if bool(cfgd.get("ai_correct_use_builtin", False)) and HARI_APP_KEY:
+        return HARI_APP_KEY, "내장"
+    return None
+
+
 def resolve_provider_key(cfg: dict, dirs: list[Path] | None = None) -> tuple[str, str, str]:
     """(프로바이더, 키, 출처). 못 찾으면 ("", "", "").
 
     우선순위: 설정 화면 키 > 환경변수 > 설치 폴더의 키 파일.
     ``ai_correct_provider`` 가 auto 면 키 모양(``gsk_``/``AIza``/``sk-``)과 찾은 위치로 정한다.
+    기본 프로바이더는 tray(TRAY Router)이고, tray 키가 없거나 실패하면 HARI 가 2순위 폴백이다.
     """
     dirs = [Path(d) for d in (dirs or [])]
     cfgd = cfg or {}
-    want = str(cfgd.get("ai_correct_provider") or "auto").lower()
+    want = str(cfgd.get("ai_correct_provider") or "tray").lower()
     if want not in PROVIDERS:
-        want = "auto"
+        want = "tray"
     builtin = bool(cfgd.get("ai_correct_use_builtin", False))
     cfg_key = str(cfgd.get("ai_correct_api_key") or "").strip()
     if cfg_key:
         prov = guess_provider(cfg_key) if want == "auto" else want
         return prov, cfg_key, "설정"
-    order = [want] if want != "auto" else ["hari", "groq", "gemini", "openai"]
+    order = [want] if want != "auto" else ["tray", "hari", "groq", "gemini", "openai"]
     for prov in order:
+        if prov == "tray":
+            v = str(cfgd.get("ai_correct_tray_key") or "").strip()
+            if v:
+                return "tray", v, "설정"
         if prov == "hari":
             v = str(cfgd.get("ai_correct_hari_key") or "").strip()
             if v:
@@ -456,6 +673,11 @@ def resolve_provider_key(cfg: dict, dirs: list[Path] | None = None) -> tuple[str
                     return prov, v, fn
         if prov == "hari" and builtin and HARI_APP_KEY:
             return "hari", HARI_APP_KEY, "내장"     # 설치 직후 키 입력 없이 바로 동작
+    # tray 키가 아직 없으면 설치 직후에도 동작하도록 HARI 내장 키로 폴백 (2순위)
+    if want in ("tray", "auto"):
+        h = _hari_key_from(cfgd, dirs)
+        if h:
+            return "hari", h[0], h[1]
     return "", "", ""
 
 
@@ -542,15 +764,15 @@ class AiCorrector:
 
     @property
     def provider_want(self) -> str:
-        p = str(self.cfg.get("ai_correct_provider") or "auto").lower()
-        return p if p in PROVIDERS else "auto"
+        p = str(self.cfg.get("ai_correct_provider") or "tray").lower()
+        return p if p in PROVIDERS else "tray"
 
     @property
     def timeout(self) -> float:
         try:
-            return max(0.3, min(15.0, float(self.cfg.get("ai_correct_timeout", 2.0))))
+            return max(0.3, min(MAX_TIMEOUT, float(self.cfg.get("ai_correct_timeout", DEFAULT_TIMEOUT))))
         except (TypeError, ValueError):
-            return 2.0
+            return DEFAULT_TIMEOUT
 
     @property
     def cap(self) -> int:
@@ -597,20 +819,39 @@ class AiCorrector:
                 out.append(m)
         return out
 
+    def _hari_fallback(self) -> tuple[str, str] | None:
+        """TRAY Router 실패 시 2순위 HARI 폴백 (키가 있을 때만)."""
+        h = _hari_key_from(self.cfg, self.dirs)
+        return ("hari", h[0]) if h else None
+
+    def _chain(self) -> list[tuple[str, str]]:
+        prov, key, _src = self.resolve()
+        if not prov or not key:
+            return []
+        out = [(prov, key)]
+        if prov == "tray":
+            fb = self._hari_fallback()
+            if fb:
+                out.append(fb)
+        return out
+
     # ---- 상태 ----
     def why_inactive(self) -> str:
         if not self.enabled:
             return "꺼짐"
-        prov, key, _ = self.resolve()
-        if not key:
+        chain = self._chain()
+        if not chain:
             return "API 키 없음"
         if time.time() < self._blocked_until:
             return self._blocked_why or "잠시 쉬는 중"
         if self.usage.used() >= self.cap:
             return "오늘 호출 상한에 도달 (오프라인 교정기로 방송)"
-        if not self.models(prov):
-            return "모든 모델이 한도/과부하 (잠시 뒤 재시도)"
-        return ""
+        for prov, _key in chain:
+            if prov == "tray" and self._model_down.get("__tray_auth__", 0.0) > time.time():
+                continue
+            if self.models(prov):
+                return ""
+        return "모든 모델이 한도/과부하 (잠시 뒤 재시도)"
 
     def available(self) -> bool:
         return not self.why_inactive()
@@ -622,10 +863,12 @@ class AiCorrector:
 
     def status(self) -> dict:
         prov, key, src = self.resolve()
+        fb_ok = bool(prov == "tray" and self._hari_fallback())
         return {"enabled": self.enabled, "provider": prov or self.provider_want,
                 "provider_label": PROVIDER_LABEL.get(prov, prov or "없음"),
                 # HARI 는 서버가 모델을 고르므로 앱의 모델 칸은 비워 둔다(최근 응답은 last_route 에)
                 "model": "" if prov in ("", "hari") else self.model_for(prov),
+                "fallback": PROVIDER_LABEL["hari"] if fb_ok else "",
                 "has_key": bool(key), "key_source": src, "key_masked": mask(key),
                 "active": self.available(), "why_inactive": self.why_inactive(),
                 "used_today": self.usage.used(), "cap": self.cap,
@@ -711,7 +954,7 @@ class AiCorrector:
         if not self.available():
             return base
         self._submit(t, key, tag)
-        deadline = time.time() + (self.timeout + 1.0 if wait is None else max(0.0, wait))
+        deadline = time.time() + (self.timeout + 1.5 if wait is None else max(0.0, wait))
         while time.time() < deadline:
             hit = self._cache_get(key)
             if hit is not None:
@@ -812,9 +1055,12 @@ class AiCorrector:
                 pass
         if self._factory is not None:
             c = self._factory(provider, key)
+        elif provider == "tray":
+            base = str(self.cfg.get("ai_correct_tray_url") or self.cfg.get("ai_correct_base_url") or "")
+            c = TrayRouterClient(key, timeout=self.timeout, base_url=base)
         elif provider == "hari":
             base = str(self.cfg.get("ai_correct_hari_url") or self.cfg.get("ai_correct_base_url") or "")
-            c = HariCaptionClient(key, timeout=self.timeout, base_url=base)
+            c = HariCaptionClient(key, timeout=min(self.timeout, HARI_TIMEOUT_CAP), base_url=base)
         else:
             base = str(self.cfg.get("ai_correct_base_url") or "")
             c = ChatClient(provider, key, timeout=self.timeout, base_url=base)
@@ -822,44 +1068,67 @@ class AiCorrector:
         return c
 
     def _ask(self, text: str) -> str | None:
-        """프로바이더 호출 → 정리 → 검증. 실패/보류는 None (예외 없음)."""
+        """프로바이더 호출 → 정리 → 검증 → 원문 글자 보호 가드. 실패/보류는 None (예외 없음).
+
+        TRAY Router(1순위)가 실패하면 같은 요청 안에서 HARI(2순위 폴백)를 한 번 더 시도한다.
+        """
         prov, key, _src = self.resolve()
         if not prov or not key:
             return None
-        client = self._client(prov, key)
-        for model in self.models(prov):
-            if self.usage.used() >= self.cap:
-                return None
-            t0 = time.perf_counter()
-            try:
-                raw = client.correct(model, text)
-            except CorrectorError as e:
-                self.usage.add()
-                self.last_error = f"{model}: {e}"
-                log.warning("AI 교정 실패 (%s): %s", model, e)
-                if e.kind == "auth":
-                    self._blocked_until = time.time() + 1800
-                    self._blocked_why = "API 키가 거부됨 (키 확인 필요)"
+        chain = [(prov, key)]
+        if prov == "tray":
+            fb = self._hari_fallback()
+            if fb:
+                chain.append(fb)
+        for cprov, ckey in chain:
+            if cprov == "tray" and self._model_down.get("__tray_auth__", 0.0) > time.time():
+                continue
+            client = self._client(cprov, ckey)
+            models = self.models(cprov) if cprov == prov else [DEFAULT_MODELS.get(cprov, "")]
+            for model in [m for m in models if m]:
+                if self.usage.used() >= self.cap:
                     return None
-                if e.kind == "quota":
-                    self._model_down[model] = time.time() + 600
-                    continue
-                if e.kind in ("busy", "gone", "net"):
-                    self._model_down[model] = time.time() + (3600 if e.kind == "gone" else 60)
-                    continue
-                return None
-            ms = (time.perf_counter() - t0) * 1000
-            self.usage.add()
-            self.calls += 1
-            self.last_ms, self.last_error = ms, ""
-            self.last_route = " · ".join(x for x in (getattr(client, "last_provider", ""),
-                                                    getattr(client, "last_model", "")) if x) or model
-            out = sanitize(raw)
-            if not plausible(out, text):
-                self.rejected += 1
-                log.info("AI 교정 결과 폐기(원문과 너무 다름): %r", (out or "")[:40])
-                return None
-            return out
+                t0 = time.perf_counter()
+                try:
+                    raw = client.correct(model, text)
+                except CorrectorError as e:
+                    self.usage.add()
+                    self.last_error = f"{model}: {e}"
+                    log.warning("AI 교정 실패 (%s): %s", model, e)
+                    if e.kind == "auth":
+                        if cprov == "tray":
+                            self._model_down["__tray_auth__"] = time.time() + 1800
+                            break                     # HARI 2순위 폴백으로
+                        self._blocked_until = time.time() + 1800
+                        self._blocked_why = "API 키가 거부됨 (키 확인 필요)"
+                        return None
+                    if e.kind == "quota":
+                        self._model_down[model] = time.time() + 600
+                        continue
+                    if e.kind in ("busy", "gone", "net"):
+                        self._model_down[model] = time.time() + (3600 if e.kind == "gone" else 60)
+                        continue
+                    break
+                ms = (time.perf_counter() - t0) * 1000
+                self.usage.add()
+                self.calls += 1
+                self.last_ms, self.last_error = ms, ""
+                route = " · ".join(x for x in (getattr(client, "last_provider", ""),
+                                               getattr(client, "last_model", "")) if x)
+                self.last_route = (f"{cprov}: {route}" if prov == "tray" else route) or model
+                out = sanitize(raw)
+                if not plausible(out, text):
+                    self.rejected += 1
+                    log.info("AI 교정 결과 폐기(원문과 너무 다름): %r", (out or "")[:40])
+                    return None
+                guarded = preserve_source_chars(out, text)     # 원문 글자 보호 가드
+                if not guarded or not _has_hangul(guarded):
+                    self.rejected += 1
+                    return None
+                if not plausible(guarded, text):
+                    self.rejected += 1
+                    return None
+                return guarded
         return None
 
     # ---- 종료 ----

@@ -287,22 +287,24 @@ def test_local_fallback_never_raises_on_odd_text():
 
 # ---------------------------------------------------------------- 키 결정
 def test_resolve_key_order_and_provider_guessing(tmp_path, monkeypatch):
-    for env in ("TRAY_GROQ_KEY", "GROQ_API_KEY", "TRAY_GEMINI_KEY", "GEMINI_API_KEY"):
+    for env in ("TRAY_GROQ_KEY", "GROQ_API_KEY", "TRAY_GEMINI_KEY", "GEMINI_API_KEY",
+                "TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY", "TRAY_HARI_KEY", "HARI_CAPTION_KEY"):
         monkeypatch.delenv(env, raising=False)
+    auto = {"ai_correct_provider": "auto"}
     # 파일: groq 가 먼저, 없으면 gemini(설치 파일 기본 키 포함)
     (tmp_path / "gemini_key.txt").write_text("AIza-FILE-KEY-0001\n", encoding="utf-8")
-    assert ac.resolve_provider_key({}, [tmp_path]) == ("gemini", "AIza-FILE-KEY-0001", "gemini_key.txt")
+    assert ac.resolve_provider_key(dict(auto), [tmp_path]) == ("gemini", "AIza-FILE-KEY-0001", "gemini_key.txt")
     (tmp_path / "groq_key.txt").write_text("gsk-FILE-KEY-9999\n", encoding="utf-8")
-    assert ac.resolve_provider_key({}, [tmp_path])[0] == "groq"
+    assert ac.resolve_provider_key(dict(auto), [tmp_path])[0] == "groq"
     # 환경변운가 파일보다 우선
     monkeypatch.setenv("TRAY_GEMINI_KEY", "AIza-ENV-KEY-2222")
     assert ac.resolve_provider_key({"ai_correct_provider": "gemini"}, [tmp_path]) == \
         ("gemini", "AIza-ENV-KEY-2222", "환경변수")
     # 설정 키가 가장 우선이고, auto 면 키 모양으로 프로바이더를 정한다
-    assert ac.resolve_provider_key({"ai_correct_api_key": "AIza-UI-KEY-3333"}, [tmp_path]) == \
+    assert ac.resolve_provider_key({"ai_correct_api_key": "AIza-UI-KEY-3333", "ai_correct_provider": "auto"}, [tmp_path]) == \
         ("gemini", "AIza-UI-KEY-3333", "설정")
-    assert ac.resolve_provider_key({"ai_correct_api_key": "gsk-UI-KEY-4444"}, [tmp_path])[0] == "groq"
-    assert ac.resolve_provider_key({"ai_correct_api_key": "sk-UI-KEY-5555"}, [tmp_path])[0] == "openai"
+    assert ac.resolve_provider_key({"ai_correct_api_key": "gsk-UI-KEY-4444", "ai_correct_provider": "auto"}, [tmp_path])[0] == "groq"
+    assert ac.resolve_provider_key({"ai_correct_api_key": "sk-UI-KEY-5555", "ai_correct_provider": "auto"}, [tmp_path])[0] == "openai"
 
 
 def test_status_and_logs_never_contain_key(tmp_path, caplog):
@@ -381,7 +383,9 @@ def test_openai_compatible_request_and_parsing():
         assert body["model"] == "llama-3.1-8b-instant"
         assert body["temperature"] == 0
         assert "겸손히내마음드립니다" in body["messages"][-1]["content"]
-        assert "새로 넣거나 빼지 않는다" in body["messages"][0]["content"]   # 엄격한 프롬프트
+        sysmsg = body["messages"][0]["content"]
+        assert "더하거나 빼거나 다른 글자로 바꾸지 않는다" in sysmsg   # 원문 글자 보호 프롬프트
+        assert "띄어쓰기" in sysmsg
         c.close()
 
 
@@ -524,8 +528,13 @@ def _hari_reply(text="겸손히 내 마음 드립니다", provider="workers-ai",
     return 200, {"ok": True, "text": text, "provider": provider, "model": model, "cached": False, "ms": 900}
 
 
-def test_hari_is_default_provider_with_builtin_key():
-    """설치 직후 아무 키도 넣지 않아도 HARI 라우터로 교정이 걸린다(내장 앱 키)."""
+def test_tray_router_is_default_provider_and_hari_is_fallback(monkeypatch):
+    """기본은 TRAY Router(tray-hard) 1순위. tray 키가 없으면 설치 직후 HARI 내장 키로 폴백한다."""
+    for env in ("TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY", "TRAY_HARI_KEY", "HARI_CAPTION_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    from agent_settings import DEFAULTS
+    assert DEFAULTS["ai_correct_provider"] == "tray"
+    # 키가 없을 때 → HARI 내장 키(2순위 폴백)로 동작
     cfg = {"ai_correct_enabled": True, "ai_correct_use_builtin": True}
     assert ac.resolve_provider_key(cfg, []) == ("hari", ac.HARI_APP_KEY, "내장")
     corr = ac.AiCorrector(cfg, start=False)
@@ -534,14 +543,24 @@ def test_hari_is_default_provider_with_builtin_key():
     assert st["provider_label"].startswith("HARI")
     assert ac.HARI_APP_KEY not in json.dumps(st, ensure_ascii=False)      # 상태에 키 원문 없음
     assert st["why_inactive"] == ""
+    # TRAY Router 키가 있으면 1순위 · 기본 모델 tray-hard · HARI 폴백 표시
+    cfg2 = {**DEFAULTS, "ai_correct_enabled": True, "ai_correct_use_builtin": True,
+            "ai_correct_tray_key": "tr_TESTKEY_0001"}
+    assert ac.resolve_provider_key(cfg2, []) == ("tray", "tr_TESTKEY_0001", "설정")
+    corr2 = ac.AiCorrector(cfg2, start=False)
+    st2 = corr2.status()
+    assert st2["provider"] == "tray" and st2["provider_label"] == "TRAY Router"
+    assert st2["model"] == "tray-hard" and st2["fallback"].startswith("HARI")
+    assert st2["timeout"] >= 45.0                               # tray-hard 체인(라우터 예산 45초) 이상
+    assert "tr_TESTKEY_0001" not in json.dumps(st2, ensure_ascii=False)
 
 
 def test_builtin_key_can_be_turned_off_and_own_key_wins(tmp_path, monkeypatch):
-    for env in ("TRAY_HARI_KEY", "HARI_CAPTION_KEY"):
+    for env in ("TRAY_HARI_KEY", "HARI_CAPTION_KEY", "TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY"):
         monkeypatch.delenv(env, raising=False)
     assert ac.resolve_provider_key({"ai_correct_use_builtin": False}, []) == ("", "", "")
     # 직접 넣은 HARI 앱 키가 내장 키보다 우선
-    assert ac.resolve_provider_key({"ai_correct_hari_key": "cap_mine_0001", "ai_correct_use_builtin": True}, []) == \
+    assert ac.resolve_provider_key({"ai_correct_provider": "hari", "ai_correct_hari_key": "cap_mine_0001", "ai_correct_use_builtin": True}, []) == \
         ("hari", "cap_mine_0001", "설정")
     # 설정 화면에서 Groq 키를 넣으면 auto 는 키 모양으로 그 프로바이더를 고른다
     assert ac.resolve_provider_key({"ai_correct_provider": "auto", "ai_correct_api_key": "gsk_OWNKEY123"}, [])[0] == "groq"
@@ -609,13 +628,15 @@ def test_hari_cache_hit_costs_zero_calls(tmp_path):
         corr.stop()
 
 
-def test_ocrprep_uses_hari_by_default_without_user_key(tmp_path):
-    """설치 기본값(load_config 결과)에서 OcrPrep 이 HARI 라우터로 교정한다 — 사용자는 키를 넣지 않는다."""
+def test_ocrprep_uses_tray_by_default_and_hari_fallback_without_tray_key(tmp_path, monkeypatch):
+    """설치 기본값(load_config 결과)은 TRAY Router — tray 키가 없으면 HARI 폴백으로 교정한다."""
     from agent_settings import DEFAULTS
     from ocr_prep import OcrPrep
+    for env in ("TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY"):
+        monkeypatch.delenv(env, raising=False)
     cfg = dict(DEFAULTS, ocr_mode="auto", ocr_height_ratio=0.6, ocr_min_conf=0.5,
                ocr_use_dict=False, ai_enabled=False)
-    assert cfg["ai_correct_provider"] == "hari" and cfg["ai_correct_use_builtin"] is True
+    assert cfg["ai_correct_provider"] == "tray" and cfg["ai_correct_use_builtin"] is True
     with _FakeServer(lambda: _hari_reply()) as srv:
         cfg["ai_correct_hari_url"] = srv.url + "/api/v1"
         ready = []
@@ -631,3 +652,136 @@ def test_ocrprep_uses_hari_by_default_without_user_key(tmp_path):
         corr = ocr.corrector
         assert corr is not None and corr.status()["provider"] == "hari"
         ocr.stop()
+
+
+# ------------------------------------------------- TRAY Router (1순위) + 원문 글자 보호 가드
+def _tray_reply(text="겸손히 내 마음 드립니다", provider="nvidia",
+                model="nvidia/nemotron-3-ultra-550b-a55b", cached=False, ms=4100):
+    return 200, {"id": "chatcmpl-test", "object": "chat.completion", "model": "tray-hard",
+                 "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+                              "finish_reason": "stop"}],
+                 "x_tray": {"provider": provider, "model": model, "tier": "hard", "cached": cached,
+                            "ms": ms, "images": 0, "attempts": []}}
+
+
+def test_tray_router_request_shape_and_result(tmp_path, monkeypatch):
+    for env in ("TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY", "TRAY_HARI_KEY", "HARI_CAPTION_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    with _FakeServer(lambda: _tray_reply()) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "tray",
+               "ai_correct_tray_key": "tr_TESTKEY123", "ai_correct_tray_url": srv.url + "/v1",
+               "ai_correct_timeout": 30.0, "ai_correct_use_builtin": False}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        out = corr.correct_blocking("겸손히내마음드림니다", wait=3.0)
+        assert out == "겸손히 내 마음 드립니다"
+        r = srv.requests[0]
+        assert r["path"] == "/v1/chat/completions"
+        assert r["headers"].get("Authorization") == "Bearer tr_TESTKEY123"
+        body = json.loads(r["body"])
+        assert body["model"] == "tray-hard" and body["temperature"] == 0 and body["stream"] is False
+        assert body["messages"][0]["role"] == "system"
+        assert "겸손히내마음드림니다" in body["messages"][1]["content"]
+        st = corr.status()
+        assert st["corrected"] == 1
+        assert st["last_route"] == "tray: nvidia · nvidia/nemotron-3-ultra-550b-a55b"
+        assert "tr_TESTKEY123" not in json.dumps(st, ensure_ascii=False)
+        corr.stop()
+
+
+def test_tray_router_429_and_401_fall_back_to_local(tmp_path, monkeypatch):
+    for env in ("TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    with _FakeServer(lambda: (429, {"error": {"message": "slow down"}})) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "tray", "ai_correct_tray_key": "tr_T",
+               "ai_correct_tray_url": srv.url + "/v1", "ai_correct_timeout": 2.0,
+               "ai_correct_use_builtin": False}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        assert corr.correct_blocking("겸손히내마음드림니다", wait=2.0) == "겸손히 내 마음 드립니다"
+        assert corr.status()["corrected"] == 0
+        assert any(x in (corr.status()["last_error"] or "") for x in ("429", "quota"))
+        corr.stop()
+    with _FakeServer(lambda: (401, {"error": {"message": "bad key"}})) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "tray", "ai_correct_tray_key": "tr_BAD",
+               "ai_correct_tray_url": srv.url + "/v1", "ai_correct_timeout": 2.0,
+               "ai_correct_use_builtin": False}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u2.json")
+        assert corr.correct_blocking("겸손히내마음드림니다", wait=2.0) == "겸손히 내 마음 드립니다"
+        assert corr.status()["corrected"] == 0
+        corr.stop()
+
+
+def test_tray_router_falls_back_to_hari_when_router_fails(tmp_path, monkeypatch):
+    """TRAY Router 가 503 이면 같은 요청 안에서 HARI 2순위 폴백이 답한다."""
+    for env in ("TRAY_ROUTER_API_KEY", "TRAY_ROUTER_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    calls = []
+
+    def reply():
+        calls.append(1)
+        if len(calls) == 1:
+            return 503, {"error": {"message": "router busy"}}
+        return _hari_reply()
+
+    with _FakeServer(reply) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "tray",
+               "ai_correct_tray_key": "tr_TESTKEY123", "ai_correct_tray_url": srv.url + "/v1",
+               "ai_correct_hari_key": "cap_FALLBACK", "ai_correct_hari_url": srv.url + "/api/v1",
+               "ai_correct_timeout": 5.0, "ai_correct_use_builtin": False}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        out = corr.correct_blocking("겸손히내마음드림니다", wait=3.0)
+        assert out == "겸손히 내 마음 드립니다"
+        st = corr.status()
+        assert st["corrected"] == 1 and st["last_route"].startswith("hari: workers-ai")
+        assert [r["path"] for r in srv.requests] == ["/v1/chat/completions", "/api/v1/caption/correct"]
+        assert st["last_error"] == ""           # 폴백이 답해 오류는 비워진다
+        corr.stop()
+
+
+def test_preserve_source_chars_keeps_source_letters_and_takes_ai_spacing():
+    # AI 가 띄어쓰기만 고친 경우: 공백을 뺀 글자열은 원문과 100% 같고 경계는 AI 를 따른다
+    src = "겸손히내마음드립니다"
+    out = ac.preserve_source_chars("겸손히 내 마음 드립니다", src)
+    assert out == "겸손히 내 마음 드립니다"
+    assert ac._squash(out) == ac._squash(src)
+    # 여러 줄: 줄 수·줄 순서 보존
+    src2 = "주님의은혜가넘치네\n나를붙드시는주님"
+    out2 = ac.preserve_source_chars("주님의 은혜가 넘치네\n나를 붙드시는 주님", src2)
+    assert out2 == "주님의 은혜가 넘치네\n나를 붙드시는 주님"
+
+
+def test_guard_reverts_ai_invented_or_changed_characters():
+    # AI 가 임의로 바꾼 글자(네→고, 혼동 짝 아님)는 원문으로 되돌린다
+    out = ac.preserve_source_chars("주님의 은혜가 넘치고", "주님의은혜가넘치네")
+    assert out == "주님의 은혜가 넘치네"
+    # AI 가 글자를 더하거나 빼도 원문 글자 그대로
+    assert ac.preserve_source_chars("주님의 큰 은혜가 넘치네", "주님의은혜가넘치네") == "주님의 은혜가 넘치네"
+    assert ac.preserve_source_chars("주님 은혜 넘치네", "주님의은혜가넘치네") == "주님의 은혜가 넘치네"
+
+
+def test_guard_allows_only_limited_confusable_ocr_typos():
+    # ㅁ/ㅂ 받침 혼동 한 글자는 허용 (드림니다 → 드립니다)
+    assert ac.preserve_source_chars("겸손히 내 마음 드립니다", "겸손히내마음드림니다") == "겸손히 내 마음 드립니다"
+    # ㅡ/ㅗ 모음 혼동 (듣아난 → 돋아난)
+    assert ac.preserve_source_chars("구름 사이로 돋아난 햇살", "구름사이로듣아난햇살") == "구름 사이로 돋아난 햇살"
+    # 한 줄에 여러 곳을 바꾸면 첫 한 곳만 채택 (제한적 허용)
+    out = ac.preserve_source_chars("드립니다드립니다드립니다", "드림니다드림니다드림니다")
+    assert out == "드립니다드림니다드림니다"
+    # 받침 유무 변화(삽입·삭제)는 허용하지 않는다
+    assert ac.preserve_source_chars("주님의 소리가 들리네", "주님의소리가드리네") == "주님의 소리가 드리네" or \
+        ac._squash(ac.preserve_source_chars("주님의 소리가 들리네", "주님의소리가드리네")) == "주님의소리가드리네"
+    # 줄 수가 다르면 원문 그대로
+    assert ac.preserve_source_chars("겸손히 내 마음\n드립니다", "겸손히내마음드립니다") == "겸손히내마음드립니다"
+
+
+def test_ai_result_with_changed_char_still_keeps_source_chars(tmp_path):
+    """AI 교정 결과 글자가 바뀌어도 가드를 거쳐 원문 글자가 보존된다."""
+    with _FakeServer(lambda: _tray_reply(text="주님의 은혜가 넘치고")) as srv:
+        cfg = {"ai_correct_enabled": True, "ai_correct_provider": "tray",
+               "ai_correct_tray_key": "tr_T", "ai_correct_tray_url": srv.url + "/v1",
+               "ai_correct_timeout": 3.0, "ai_correct_use_builtin": False}
+        corr = ac.AiCorrector(cfg, dirs=[], usage_path=tmp_path / "u.json")
+        corr.correct_blocking("주님의은혜가넘치네", wait=3.0)
+        st = corr.status()
+        assert st["corrected"] == 1
+        assert corr.correct("주님의은혜가넘치네") == "주님의 은혜가 넘치네"   # 캐시된 가드 결과
+        corr.stop()
